@@ -1,5 +1,8 @@
 // Freedom Fan dashboard. Live state over WebSocket; charts from /api/history.
 "use strict";
+// Secret key handed to this page by Freedom Fan's window; the service refuses changes without it.
+const TOKEN_HEADER = "X-FreedomFan-Token";
+const TOKEN = window.__ffToken || "";
 
 const COLORS = ["#4cc2ff", "#ff7a59", "#4ade80", "#c084fc", "#ffd166", "#f472b6", "#2dd4bf", "#a3e635", "#fb923c", "#93c5fd"];
 const $ = (s, el = document) => el.querySelector(s);
@@ -16,7 +19,7 @@ function isUnused(c) {
 // ---------- API ----------
 async function send(method, url, body) {
   const r = await fetch(url, {
-    method, headers: { "Content-Type": "application/json", "X-FanPilot": "1" },
+    method, headers: { "Content-Type": "application/json", [TOKEN_HEADER]: TOKEN },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!r.ok) throw new Error(`${method} ${url} → ${r.status}`);
@@ -265,7 +268,7 @@ function saveStatus(text, cls) {
 async function patchSetting(obj) {
   saveStatus("Saving…");
   try {
-    const r = await fetch("/api/settings/patch", { method: "POST", headers: { "Content-Type": "application/json", "X-FanPilot": "1" }, body: JSON.stringify(obj) });
+    const r = await fetch("/api/settings/patch", { method: "POST", headers: { "Content-Type": "application/json", [TOKEN_HEADER]: TOKEN }, body: JSON.stringify(obj) });
     if (!r.ok) throw new Error(await r.text() || r.status);
     lastCfg = await r.json();
     saveStatus("Saved ✓", "ok");
@@ -290,7 +293,7 @@ form.addEventListener("change", async (e) => {
 async function setAutoStart(auto) {
   saveStatus("Saving…");
   try {
-    const r = await fetch("/api/autostart", { method: "PUT", headers: { "Content-Type": "application/json", "X-FanPilot": "1" }, body: JSON.stringify({ enabled: auto }) });
+    const r = await fetch("/api/autostart", { method: "PUT", headers: { "Content-Type": "application/json", [TOKEN_HEADER]: TOKEN }, body: JSON.stringify({ enabled: auto }) });
     if (!r.ok) throw new Error(await r.text() || r.status);
     const res = await r.json();
     window.chrome?.webview?.postMessage({ type: "autostart", enabled: auto });
@@ -352,7 +355,7 @@ $("#screenFile").onchange = async (e) => {
   if (!f) return;
   if (f.size > 40 * 1048576) { alert("That file is too big (40 MB max)."); return; }
   $("#uploadInfo").textContent = "Uploading…";
-  const r = await fetch("/api/screen/upload", { method: "POST", headers: { "X-FanPilot": "1", "Content-Type": "application/octet-stream" }, body: f });
+  const r = await fetch("/api/screen/upload", { method: "POST", headers: { [TOKEN_HEADER]: TOKEN, "Content-Type": "application/octet-stream" }, body: f });
   if (!r.ok) alert(await r.text());
   pollScreen();
 };
@@ -385,7 +388,7 @@ $("#updateNow").onclick = async () => {
 $("#checkNow").onclick = async () => {
   $("#versionNote").textContent = "Checking…";
   try {
-    const r = await fetch("/api/update/check", { method: "POST", headers: { "X-FanPilot": "1" } });
+    const r = await fetch("/api/update/check", { method: "POST", headers: { [TOKEN_HEADER]: TOKEN } });
     showUpdate(await r.json());
   } catch (e) { $("#versionNote").textContent = "Couldn't check: " + e.message; }
 };
@@ -423,7 +426,7 @@ $("#exeFile").onchange = async (e) => {
   applying = true;
   $("#updateBar").hidden = false; $("#updateNow").hidden = true; $("#updateText").textContent = "Uploading…";
   try {
-    const r = await fetch("/api/update/upload", { method: "POST", headers: { "X-FanPilot": "1", "Content-Type": "application/octet-stream" }, body: f });
+    const r = await fetch("/api/update/upload", { method: "POST", headers: { [TOKEN_HEADER]: TOKEN, "Content-Type": "application/octet-stream" }, body: f });
     if (!r.ok) throw new Error(await r.text() || r.status);
   } catch (err) { $("#updateText").textContent = "Couldn't install: " + err.message; }
 };
@@ -432,7 +435,7 @@ $("#restoreCfg").onclick = () => chooseFile("restore", $("#cfgFile"));
 $("#cfgFile").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f || !confirm(`Restore settings from ${f.name}? This replaces your current settings.`)) return;
-  const r = await fetch("/api/config/import", { method: "POST", headers: { "X-FanPilot": "1", "Content-Type": "application/json" }, body: await f.text() });
+  const r = await fetch("/api/config/import", { method: "POST", headers: { [TOKEN_HEADER]: TOKEN, "Content-Type": "application/json" }, body: await f.text() });
   if (r.ok) { alert("Settings restored."); dlg.close("cancel"); } else alert("Couldn't restore: " + await r.text());
 };
 setInterval(pollUpdate, 3000);

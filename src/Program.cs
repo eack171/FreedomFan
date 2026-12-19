@@ -86,14 +86,16 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 
 var app = builder.Build();
 
-// Changes must carry a custom header. Browsers can't add it cross-site without a CORS
-// preflight (which we never approve), so other websites can't change your fans.
+// Every change must carry the secret key (see ApiToken): only Freedom Fan's own window can read it.
+// It's also a custom header, which other websites can't send without a CORS preflight we never approve.
+var apiToken = ApiToken.LoadOrCreate();
 app.Use(async (ctx, next) =>
 {
     if (ctx.Request.Path.StartsWithSegments("/api") && !HttpMethods.IsGet(ctx.Request.Method) &&
-        ctx.Request.Headers["X-FanPilot"] != "1")
+        !ApiToken.Matches(ctx.Request.Headers[ApiToken.Header], apiToken))
     {
         ctx.Response.StatusCode = 403;
+        await ctx.Response.WriteAsync("Not allowed: changes can only be made from Freedom Fan's own window.");
         return;
     }
     await next();
@@ -174,6 +176,21 @@ api.MapPost("/update/check", async (Updater u) => { await u.CheckAsync(); return
 api.MapPost("/update/apply", (Updater u) =>
 {
     _ = Task.Run(() => u.ApplyAsync(() => app.StopAsync()));
+    return Results.Accepted();
+});
+
+// Install a FreedomFan.exe the user picked, copied straight from where it's saved (fast).
+api.MapPost("/update/frompath", async (HttpContext ctx, Updater u) =>
+{
+    try
+    {
+        using var doc = await JsonDocument.ParseAsync(ctx.Request.Body);
+        var path = doc.RootElement.GetProperty("path").GetString();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return Fail("Update from file", "Couldn't find that file.");
+        File.Copy(path, Updater.IncomingPath, overwrite: true);
+    }
+    catch (Exception ex) { return Fail("Update from file", ex); }
+    _ = Task.Run(() => u.InstallUploadedAsync(() => app.StopAsync()));
     return Results.Accepted();
 });
 

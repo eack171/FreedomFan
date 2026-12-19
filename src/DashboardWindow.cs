@@ -44,7 +44,15 @@ public static class DashboardWindow
     sealed class Shell : ApplicationContext
     {
         static readonly Color Bg = Color.FromArgb(15, 17, 21);
-        static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(3) };
+        static readonly HttpClient Http = CreateHttp(TimeSpan.FromSeconds(3));
+
+        /// <summary>HTTP client that carries the secret key, so the service accepts our changes.</summary>
+        static HttpClient CreateHttp(TimeSpan timeout)
+        {
+            var h = new HttpClient { Timeout = timeout };
+            if (ApiToken.TryRead() is { } t) h.DefaultRequestHeaders.Add(ApiToken.Header, t);
+            return h;
+        }
 
         readonly string _url;
         readonly bool _ownsEngine;
@@ -127,7 +135,6 @@ public static class DashboardWindow
                 {
                     Content = new StringContent(JsonSerializer.Serialize(new { sensorId = id }), System.Text.Encoding.UTF8, "application/json")
                 };
-                req.Headers.Add("X-FanPilot", "1");
                 await Http.SendAsync(req);
             }
             catch { }
@@ -372,6 +379,11 @@ public static class DashboardWindow
                         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FreedomFan", "WebView2");
                     var env = await CoreWebView2Environment.CreateAsync(null, dataDir);
                     await web.EnsureCoreWebView2Async(env);
+                    // The page needs the key to make changes; only this window gets it.
+                    var key = ApiToken.TryRead();
+                    if (key != null)
+                        await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                            $"window.__ffToken = {JsonSerializer.Serialize(key)};");
 
                     var s = web.CoreWebView2.Settings;
                     s.AreDevToolsEnabled = false;
@@ -456,11 +468,23 @@ public static class DashboardWindow
             Post(web, new { type = "fileStarted", kind, file = name });
             try
             {
-                var bytes = await File.ReadAllBytesAsync(file);
-                using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-                using var req = new HttpRequestMessage(HttpMethod.Post, _url + endpoint) { Content = new ByteArrayContent(bytes) };
-                req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(type);
-                req.Headers.Add("X-FanPilot", "1");
+                using var http = CreateHttp(TimeSpan.FromMinutes(5));
+                HttpRequestMessage req;
+                if (kind == "update")
+                {
+                    // The service copies the file itself: much faster than sending 85 MB over the local connection.
+                    req = new HttpRequestMessage(HttpMethod.Post, _url + "/api/update/frompath")
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(new { path = file }), System.Text.Encoding.UTF8, "application/json")
+                    };
+                }
+                else
+                {
+                    var bytes = await File.ReadAllBytesAsync(file);
+                    req = new HttpRequestMessage(HttpMethod.Post, _url + endpoint) { Content = new ByteArrayContent(bytes) };
+                    req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(type);
+                }
+                using var _r = req;
                 using var resp = await http.SendAsync(req);
                 if (!resp.IsSuccessStatusCode)
                 {
