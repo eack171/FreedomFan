@@ -60,6 +60,7 @@ public sealed class FanManager : BackgroundService
         public float AutoTarget = -1;      // hysteresis memory
         public float RaisedAtTemp;
         public DateTime? ZeroRpmSince;
+        public bool EverSpun;   // false = probably an empty header: no 0 RPM warning for it
         public float Integral;             // (kept for compatibility)
         public Dictionary<string, float> Integrals = new();   // learning Auto's correction, per sensor
         public string? RaisedBy;           // sensor that last pushed the speed up (for hysteresis)
@@ -671,12 +672,13 @@ public sealed class FanManager : BackgroundService
         {
             var rt = _rt[ch.Id];
             bool shouldSpin = ch.IsPump || (ch.DutyPercent ?? 0) >= 30;
+            if (ch.Rpm > 0) rt.EverSpun = true;
             if (ch.Rpm == 0 && shouldSpin) rt.ZeroRpmSince ??= now; else rt.ZeroRpmSince = null;
             if (rt.ZeroRpmSince is DateTime since)
             {
                 var secs = (now - since).TotalSeconds;
                 if (ch.IsPump && secs >= 3) { pumpStalled = true; alerts.Add("Kraken pump reports 0 RPM: all fans forced to 100%. Check the pump's power cable."); }
-                else if (!ch.IsPump && secs >= 5) alerts.Add($"{Name(ch)} reports 0 RPM while it should be spinning (unplugged, stalled, or zero-RPM fan).");
+                else if (!ch.IsPump && secs >= 5 && rt.EverSpun && !IsHidden(ch)) alerts.Add($"{Name(ch)} reports 0 RPM while it should be spinning (unplugged, stalled, or zero-RPM fan).");
             }
         }
 
@@ -753,11 +755,11 @@ public sealed class FanManager : BackgroundService
                     if (live.Count == 0)
                     {
                         target = 100; overrideReason = "Source sensor not reporting";
-                        alerts.Add($"{Name(ch)}: its temperature source stopped reporting, running at 100%.");
+                        if (!IsHidden(ch)) alerts.Add($"{Name(ch)}: its temperature source stopped reporting, running at 100%.");
                     }
                     else
                     {
-                        if (live.Count < srcs.Count)
+                        if (live.Count < srcs.Count && !IsHidden(ch))
                             alerts.Add($"{Name(ch)}: one of its temperature sources stopped reporting; following the others.");
                         target = AutoTarget(ch.Id, cc, rt, live.Select(id => (id, values[id]!.Value, KindOf(id, sensors))).ToList(), min, level, dt);
                     }
@@ -770,7 +772,7 @@ public sealed class FanManager : BackgroundService
                                        : Math.Max(target, current - _cfg.RampDownPerSec * dt);
 
                 try { ch.SetDuty(output); rt.Output = output; }
-                catch (Exception ex) { alerts.Add($"{Name(ch)}: couldn't set speed ({ex.Message})."); }
+                catch (Exception ex) { if (!IsHidden(ch)) alerts.Add($"{Name(ch)}: couldn't set speed ({ex.Message})."); }
             }
 
             // Learn from every fan we know the speed of (Auto, Manual or System), but not mid-calibration.
@@ -841,6 +843,8 @@ public sealed class FanManager : BackgroundService
 
     string SensorName(ITempSensor s) => _cfg.SensorNames.TryGetValue(s.Id, out var n) ? n : s.Name;
 
+    /// <summary>Hidden fans don't raise alerts (the pump's safety alert always shows).</summary>
+    bool IsHidden(IFanChannel ch) => !ch.IsPump && _cfg.Channels.TryGetValue(ch.Id, out var c) && c.Hidden;
     string Name(IFanChannel ch) => _cfg.Channels.TryGetValue(ch.Id, out var c) && c.Name != null ? c.Name : ch.DefaultName;
 
     /// <summary>Radiator/case fans follow liquid temp when there is one; the pump follows the CPU.</summary>
