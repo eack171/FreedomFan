@@ -267,15 +267,12 @@ body[data-header="gold"] .brand-text > span {
   -webkit-text-stroke: .4px rgba(60,40,0,.6);
 }
 
-/* America 250th: gold "Freedom", red-white-blue banded "Fan" */
-body[data-header="a250"] .bt-1 {
-  background: linear-gradient(180deg, #fff3c4 0%, #e2b93b 40%, #a67c1a 55%, #e9c862 85%);
-}
-body[data-header="a250"] .bt-2 {
-  background: linear-gradient(180deg, var(--flag-red) 0 44%, var(--flag-white) 44% 61%, var(--flag-blue) 61%);
-}
+/* America 250th: the whole name in one continuous medallion gold, matching the 250 medallion */
+body[data-header="a250"] .brand-text { background: radial-gradient(ellipse 60% 140% at 35% 20%, #fff3c4, #e2b93b 45%, #a67c1a 80%, #c99a2e);
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+body[data-header="a250"] .brand-text > span { background: none; color: transparent; -webkit-text-stroke: .5px rgba(90,60,5,.55); }
 /* Blue lettering gets a light edge so it stands out on dark (navy) backgrounds. */
-body[data-header="stars"] .bt-1, body[data-header="betsy"] .bt-1, body[data-header="a250"] .bt-2 { -webkit-text-stroke: .7px color-mix(in srgb, var(--flag-white) 75%, transparent); }
+body[data-header="stars"] .bt-1, body[data-header="betsy"] .bt-1 { -webkit-text-stroke: .7px color-mix(in srgb, var(--flag-white) 75%, transparent); }
 
 /* Plain: solid text */
 body[data-header="plain"] .brand-text > span { background: none; color: var(--text); }

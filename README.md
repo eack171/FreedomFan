@@ -110,8 +110,8 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   - **America 250th** (stars and stripes with a gold 250 medallion and 1776–2026, gold accents)
   - **Plain**
 - **Title lettering** matches the theme: starry blue and striped red/white for Freedom, colonial stars and
-  stripes for Betsy Ross, rattlesnake scales for Don't Tread on Me, polished gold for Trump Gold, and gold
-  with red-white-blue bands for America 250th. Your own presets use their own flag colours.
+  stripes for Betsy Ross, rattlesnake scales for Don't Tread on Me, polished gold for Trump Gold, and one
+  continuous medallion gold for America 250th. Your own presets use their own flag colours.
 - **Top bar:** the Freedom Fan name sits on its own, next to a realistic waving flag on a pole (correct
   proportions, all 50 stars, Betsy Ross circle, detailed Gadsden rattlesnake), with a thin red-white-blue
   line under the bar.
