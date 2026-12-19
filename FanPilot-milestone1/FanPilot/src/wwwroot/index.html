@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FanPilot</title>
+  <link rel="stylesheet" href="vendor/uPlot.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">FanPilot</div>
+    <div id="status" class="pill">Connecting…</div>
+    <div class="spacer"></div>
+    <button class="ghost" data-all="System" title="Hand every fan back to the BIOS / Kraken firmware">All → System</button>
+    <button class="ghost" id="openSettings">Settings</button>
+  </header>
+
+  <div id="alerts"></div>
+
+  <main>
+    <section class="panel" id="tempsPanel">
+      <div class="panel-head">
+        <h2>Temperatures</h2>
+        <div class="readouts" id="readouts"></div>
+        <div class="seg" id="range">
+          <button data-r="600" class="on">10 min</button><button data-r="3600">1 h</button><button data-r="86400">24 h</button>
+        </div>
+      </div>
+      <div id="tempChart" class="chart"></div>
+    </section>
+
+    <section>
+      <h2 class="section-title">Fans</h2>
+      <div id="fans" class="fans"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Fan speed (%)</h2></div>
+      <div id="dutyChart" class="chart"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Devices</h2></div>
+      <div id="devices" class="devices"></div>
+    </section>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog" id="settingsForm">
+      <h2>Settings</h2>
+      <fieldset>
+        <legend>Safety: force fans to 100% at</legend>
+        <label>CPU critical (°C) <input type="number" name="cpuCriticalC" min="60" max="100" step="1"></label>
+        <label>GPU critical (°C) <input type="number" name="gpuCriticalC" min="60" max="100" step="1"></label>
+        <label>Liquid critical (°C) <input type="number" name="liquidCriticalC" min="40" max="60" step="1"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Smoothness</legend>
+        <label>Ramp up (%/s) <input type="number" name="rampUpPerSec" min="1" max="100" step="1"></label>
+        <label>Ramp down (%/s) <input type="number" name="rampDownPerSec" min="0.5" max="100" step="0.5"></label>
+        <label>Hysteresis (°C) <input type="number" name="hysteresisC" min="0" max="10" step="0.5"></label>
+      </fieldset>
+      <fieldset>
+        <legend>General</legend>
+        <label>Update every (ms) <input type="number" name="pollMs" min="500" max="5000" step="100"></label>
+        <label class="check"><input type="checkbox" name="allowUnknownKraken"> Allow controlling an unrecognised Kraken (restart needed)</label>
+      </fieldset>
+      <div class="actions">
+        <button value="cancel" class="ghost">Cancel</button>
+        <button value="save" id="saveSettings">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="vendor/uPlot.iife.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,212 @@
+// FanPilot dashboard. Live state over WebSocket; charts from /api/history.
+"use strict";
+
+const COLORS = ["#4cc2ff", "#ff7a59", "#4ade80", "#c084fc", "#ffd166", "#f472b6", "#2dd4bf", "#a3e635", "#fb923c", "#93c5fd"];
+const $ = (s, el = document) => el.querySelector(s);
+let state = null, range = 600, sensorNames = {}, channelNames = {};
+const cards = new Map();
+
+// ---------- API ----------
+async function send(method, url, body) {
+  const r = await fetch(url, {
+    method, headers: { "Content-Type": "application/json", "X-FanPilot": "1" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${method} ${url} → ${r.status}`);
+}
+const patch = (p) => send("PUT", "/api/channel", p).catch(err => console.error(err));
+
+// ---------- live state ----------
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => setStatus("Live", "ok");
+  ws.onmessage = (e) => render(JSON.parse(e.data));
+  ws.onclose = () => { setStatus("Service not responding: retrying…", "bad"); setTimeout(connect, 2000); };
+}
+function setStatus(text, cls) { const s = $("#status"); s.textContent = text; s.className = "pill " + (cls || ""); }
+
+let firstState = true;
+function render(s) {
+  state = s;
+  s.sensors.forEach(x => sensorNames[x.id] = x.name);
+  s.channels.forEach(c => channelNames[c.id] = c.name);
+  if (firstState) { firstState = false; refreshCharts(); }
+  if (s.safetyActive) setStatus("Safety override active", "bad"); else setStatus("Live", "ok");
+
+  $("#alerts").innerHTML = s.alerts.map(a => `<div class="alert">${esc(a)}</div>`).join("");
+
+  // headline readouts: CPU, GPU, liquid
+  const key = s.sensors.filter(x => x.kind !== "Other" && x.value != null);
+  $("#readouts").innerHTML = key.map(x =>
+    `<div class="readout"><b>${x.value.toFixed(1)}°</b><span>${esc(x.name)}</span></div>`).join("");
+
+  s.channels.forEach(renderFan);
+  for (const id of [...cards.keys()]) if (!s.channels.some(c => c.id === id)) { cards.get(id).el.remove(); cards.delete(id); }
+
+  $("#devices").innerHTML = s.devices.map(d =>
+    `<div class="device"><b>${esc(d.name)}</b> ${d.info ? `<span class="note">${esc(d.info)}</span>` : ""}
+     ${d.error ? `<div class="err">${esc(d.error)}</div>` : ""}</div>`).join("") || `<div class="note">No devices.</div>`;
+}
+
+// ---------- fan cards ----------
+function renderFan(c) {
+  let card = cards.get(c.id);
+  if (!card) card = createCard(c);
+  const el = card.el;
+  el.classList.toggle("override", !!c.override);
+
+  if (!card.editingName) $(".fan-name", el).textContent = c.name;
+  $(".rpm", el).textContent = c.rpm ?? "–";
+  $(".duty", el).textContent = c.duty != null ? Math.round(c.duty) : "–";
+  $(".badge", el).textContent = c.override ? "⚠ " + c.override + ": 100%" : "";
+
+  el.querySelectorAll(".seg.mode button").forEach(b => {
+    b.classList.toggle("on", b.dataset.mode === c.mode);
+    b.disabled = !c.controllable;
+  });
+  $(".manualRow", el).hidden = c.mode !== "Manual";
+  $(".autoRow", el).hidden = c.mode !== "Auto";
+  $(".sysNote", el).hidden = c.mode !== "System";
+  $(".sysNote", el).textContent = !c.controllable ? "Read-only on this device."
+    : c.id.startsWith("kraken/") ? "Kraken runs its own built-in curve." : "BIOS fan curve is in control.";
+
+  const slider = $(".manual", el);
+  slider.min = c.minPercent;
+  if (document.activeElement !== slider) slider.value = c.manualPercent;
+  $(".manualVal", el).textContent = Math.round(slider.value) + "%";
+
+  const sel = $(".source", el);
+  if (document.activeElement !== sel) {
+    const opts = [`<option value="">Default (${esc(sensorNames[c.effectiveSource] || "none")})</option>`]
+      .concat(state.sensors.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`));
+    const html = opts.join("");
+    if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+    sel.value = c.sourceSensorId || "";
+  }
+  const min = $(".min", el);
+  if (document.activeElement !== min) min.value = c.minPercent;
+}
+
+function createCard(c) {
+  const el = document.createElement("div");
+  el.className = "fan";
+  el.innerHTML = `
+    <div class="fan-top"><div class="fan-name" title="Click to rename"></div>${c.isPump ? '<span class="tag">pump</span>' : ""}</div>
+    <div class="fan-nums"><div><b class="rpm"></b><span>RPM</span></div><div><b class="duty"></b><span>%</span></div></div>
+    <div class="seg mode"><button data-mode="Auto">Auto</button><button data-mode="Manual">Manual</button><button data-mode="System">System</button></div>
+    <div class="row manualRow"><label>Speed</label><input type="range" class="manual" min="0" max="100" step="1"><span class="manualVal"></span></div>
+    <div class="row autoRow"><label>Follows</label><select class="source"></select></div>
+    <div class="note sysNote"></div>
+    <div class="row"><label>Minimum</label><input type="number" class="min" min="0" max="100" step="1" style="width:70px"><span class="note">%</span></div>
+    <div class="badge"></div>`;
+  $("#fans").appendChild(el);
+  const card = { el, editingName: false };
+  cards.set(c.id, card);
+
+  el.querySelectorAll(".seg.mode button").forEach(b =>
+    b.onclick = () => patch({ id: c.id, mode: b.dataset.mode }));
+
+  const slider = $(".manual", el);
+  slider.oninput = () => $(".manualVal", el).textContent = slider.value + "%";
+  slider.onchange = () => patch({ id: c.id, manualPercent: +slider.value });
+
+  $(".source", el).onchange = (e) =>
+    patch(e.target.value ? { id: c.id, sourceSensorId: e.target.value } : { id: c.id, clearSource: true });
+
+  $(".min", el).onchange = (e) => patch({ id: c.id, minPercent: +e.target.value });
+
+  const name = $(".fan-name", el);
+  name.onclick = () => {
+    if (card.editingName) return;
+    card.editingName = true;
+    const input = document.createElement("input");
+    input.value = name.textContent;
+    name.replaceChildren(input);
+    input.focus(); input.select();
+    const done = (save) => {
+      card.editingName = false;
+      if (save) patch({ id: c.id, name: input.value });
+      name.textContent = save ? input.value : channelNames[c.id];
+    };
+    input.onkeydown = (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); };
+    input.onblur = () => card.editingName && done(true);
+  };
+  return card;
+}
+
+// ---------- charts ----------
+const charts = {};
+function makeOpts(el, series, yLabel) {
+  return {
+    width: el.clientWidth, height: 240,
+    scales: { x: { time: true } },
+    series: [{}, ...series.map((s, i) => ({ label: s.label, stroke: COLORS[i % COLORS.length], width: 1.6, spanGaps: true,
+      value: (u, v) => v == null ? "–" : v.toFixed(yLabel === "%" ? 0 : 1) + (yLabel === "%" ? "%" : "°") }))],
+    axes: [
+      { stroke: "#8b93a3", grid: { stroke: "#2a2f3a" } },
+      { stroke: "#8b93a3", grid: { stroke: "#2a2f3a" }, values: (u, v) => v.map(x => x + (yLabel === "%" ? "%" : "°")) },
+    ],
+    legend: { live: true },
+  };
+}
+function drawChart(id, keys, labels, h, yLabel) {
+  const el = document.getElementById(id);
+  const data = [h.t, ...keys.map(k => h.series[k])];
+  const sig = keys.join("|") + "#" + labels.join("|");
+  if (!charts[id] || charts[id].sig !== sig) {
+    if (charts[id]) charts[id].u.destroy();
+    el.innerHTML = "";
+    charts[id] = { sig, u: new uPlot(makeOpts(el, keys.map((k, i) => ({ label: labels[i] })), yLabel), data, el) };
+  } else charts[id].u.setData(data);
+}
+
+async function refreshCharts() {
+  try {
+    const h = await (await fetch(`/api/history?range=${range}`)).json();
+    const keys = Object.keys(h.series);
+    const temps = keys.filter(k => !k.startsWith("duty:") && !k.startsWith("rpm:"));
+    const duties = keys.filter(k => k.startsWith("duty:"));
+    drawChart("tempChart", temps, temps.map(k => sensorNames[k] || k), h, "°");
+    drawChart("dutyChart", duties, duties.map(k => channelNames[k.slice(5)] || k.slice(5)), h, "%");
+  } catch (e) { console.error(e); }
+}
+
+window.addEventListener("resize", () => {
+  for (const id in charts) charts[id].u.setSize({ width: document.getElementById(id).clientWidth, height: 240 });
+});
+$("#range").onclick = (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  range = +b.dataset.r;
+  $("#range").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  refreshCharts();
+};
+
+// ---------- header buttons + settings ----------
+document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => {
+  if (confirm(`Switch every fan to ${b.dataset.all}?`)) send("POST", `/api/all/${b.dataset.all}`).catch(console.error);
+});
+
+const dlg = $("#settings"), form = $("#settingsForm");
+$("#openSettings").onclick = async () => {
+  const cfg = await (await fetch("/api/config")).json();
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    if (el.type === "checkbox") el.checked = !!cfg[el.name]; else el.value = cfg[el.name];
+  }
+  dlg.showModal();
+};
+dlg.addEventListener("close", async () => {
+  if (dlg.returnValue !== "save") return;
+  const body = {};
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    body[el.name] = el.type === "checkbox" ? el.checked : +el.value;
+  }
+  await send("PUT", "/api/settings", body).catch(err => alert("Couldn't save: " + err.message));
+});
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+connect();
+refreshCharts();
+setInterval(() => refreshCharts(), 5000);

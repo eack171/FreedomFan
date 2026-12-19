@@ -1,0 +1,122 @@
+using System.Diagnostics;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using FanPilot;
+using FanPilot.Control;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting.WindowsServices;
+
+// FanPilot service: runs the fan loop and serves the dashboard on http://127.0.0.1:8737
+//   FanPilot.exe               run now (dashboard opens in your browser)
+//   FanPilot.exe --install     install as a Windows service that starts with Windows
+//   FanPilot.exe --uninstall   remove the service
+
+const int Port = 8737;
+
+if (args.Contains("--install", StringComparer.OrdinalIgnoreCase) ||
+    args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase))
+{
+    Environment.Exit(ServiceInstaller.Run(args));
+}
+
+// Already running (e.g. the service is installed)? Just open the dashboard instead of starting a second copy.
+if (!WindowsServiceHelpers.IsWindowsService())
+{
+    try
+    {
+        using var probe = new System.Net.Sockets.TcpClient();
+        if (probe.ConnectAsync("127.0.0.1", Port).Wait(300) && probe.Connected)
+        {
+            Process.Start(new ProcessStartInfo($"http://127.0.0.1:{Port}") { UseShellExecute = true });
+            return;
+        }
+    }
+    catch { }
+}
+
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory,
+});
+builder.Host.UseWindowsService(o => o.ServiceName = "FanPilot");
+builder.WebHost.UseUrls($"http://127.0.0.1:{Port}");
+// Only answer requests addressed to this machine by name (blocks DNS-rebinding tricks from web pages).
+builder.Configuration["AllowedHosts"] = "127.0.0.1;localhost";
+builder.Logging.AddEventLog(o => o.SourceName = "FanPilot");
+
+builder.Services.AddSingleton(ConfigStore.Load());
+builder.Services.AddSingleton<FanManager>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<FanManager>());
+builder.Services.ConfigureHttpJsonOptions(o =>
+{
+    o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+});
+
+var app = builder.Build();
+
+// Changes must carry a custom header. Browsers can't add it cross-site without a CORS
+// preflight (which we never approve), so other websites can't change your fans.
+app.Use(async (ctx, next) =>
+{
+    if (ctx.Request.Path.StartsWithSegments("/api") && !HttpMethods.IsGet(ctx.Request.Method) &&
+        ctx.Request.Headers["X-FanPilot"] != "1")
+    {
+        ctx.Response.StatusCode = 403;
+        return;
+    }
+    await next();
+});
+
+var dashboard = new ManifestEmbeddedFileProvider(typeof(FanManager).Assembly, "wwwroot");
+app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = dashboard });
+app.UseStaticFiles(new StaticFileOptions { FileProvider = dashboard });
+
+// Double-clicked (not running as the service): open the dashboard once it's up.
+if (!WindowsServiceHelpers.IsWindowsService())
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        try { Process.Start(new ProcessStartInfo($"http://127.0.0.1:{Port}") { UseShellExecute = true }); } catch { }
+    });
+app.UseWebSockets();
+
+var api = app.MapGroup("/api");
+
+api.MapGet("/state", (FanManager m) => m.State is { } s ? Results.Ok(s) : Results.StatusCode(503));
+api.MapGet("/history", (FanManager m, int? range) => Results.Ok(m.History.Query(Math.Clamp(range ?? 600, 60, 86400))));
+api.MapGet("/config", (FanManager m) => Results.Ok(m.GetConfig()));
+api.MapPut("/settings", (FanManager m, AppConfig s) => { m.UpdateSettings(s); return Results.NoContent(); });
+api.MapPut("/channel", (FanManager m, ChannelPatch p) => m.PatchChannel(p) ? Results.NoContent() : Results.NotFound());
+api.MapPost("/all/{mode}", (FanManager m, FanMode mode) => { m.SetAllModes(mode); return Results.NoContent(); });
+
+// Live updates: pushes the current state once per poll interval.
+app.Map("/ws", async (HttpContext ctx, FanManager m) =>
+{
+    var origin = ctx.Request.Headers.Origin.ToString();
+    if (!ctx.WebSockets.IsWebSocketRequest ||
+        (origin != "" && origin != $"http://127.0.0.1:{Port}" && origin != $"http://localhost:{Port}"))
+    {
+        ctx.Response.StatusCode = 400;
+        return;
+    }
+    using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+    var json = ctx.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
+    long lastSent = 0;
+    while (ws.State == WebSocketState.Open && !ctx.RequestAborted.IsCancellationRequested)
+    {
+        var s = m.State;
+        if (s != null && s.Time != lastSent)
+        {
+            lastSent = s.Time;
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(s, json));
+            try { await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ctx.RequestAborted); }
+            catch { break; }
+        }
+        try { await Task.Delay(250, ctx.RequestAborted); } catch (OperationCanceledException) { break; }
+    }
+});
+
+app.Run();
