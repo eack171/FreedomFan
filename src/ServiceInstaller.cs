@@ -36,7 +36,7 @@ public static class ServiceInstaller
             if (!ServiceExists())
             {
                 Sc($"create {Name} binPath= \"\\\"{InstalledExe}\\\"\" start= auto DisplayName= \"Freedom Fan\"");
-                Sc($"description {Name} \"Controls motherboard and NZXT Kraken fans. Dashboard: http://127.0.0.1:8737\"");
+                Sc($"description {Name} \"Freedom Fan by Eack171. Controls motherboard and NZXT Kraken fans. Dashboard: http://127.0.0.1:8737\"");
                 // Windows restarts it if it ever crashes.
                 Sc($"failure {Name} reset= 60 actions= restart/2000/restart/5000/restart/10000");
             }

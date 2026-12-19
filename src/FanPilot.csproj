@@ -18,6 +18,10 @@
     <GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
     <Version>0.1.0</Version>
     <Product>Freedom Fan</Product>
+    <AssemblyTitle>Freedom Fan</AssemblyTitle>
+    <Company>Eack171</Company>
+    <Authors>Eack171</Authors>
+    <Copyright>© 2026 Eack171</Copyright>
     <InvariantGlobalization>true</InvariantGlobalization>
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
