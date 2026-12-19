@@ -15,6 +15,8 @@ public interface IFanChannel
     string Id { get; }
     string DefaultName { get; }
     bool IsPump { get; }
+    /// <summary>A graphics-card fan (only used when GPU fan control is turned on in Settings).</summary>
+    bool IsGpu => false;
     /// <summary>False when we can see the fan but aren't allowed to drive it (e.g. unverified device).</summary>
     bool Controllable { get; }
     int? Rpm { get; }

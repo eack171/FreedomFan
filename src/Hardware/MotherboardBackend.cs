@@ -25,6 +25,9 @@ public sealed class MotherboardBackend : IHardwareBackend
     /// <summary>CPU package power (W), when the CPU reports it.</summary>
     public float? CpuPower => _cpuPower?.Value;
 
+    /// <summary>The graphics card's name, if there is one.</summary>
+    public string? GpuName { get; private set; }
+
     public string Name => "Motherboard";
     public IReadOnlyList<IFanChannel> Channels => _channels;
     public IReadOnlyList<ITempSensor> Sensors => _sensors;
@@ -48,11 +51,14 @@ public sealed class MotherboardBackend : IHardwareBackend
             }
 
             // Only Super I/O fan headers. GPU fans stay with the GPU driver for now.
-            if (hw.HardwareType != HardwareType.SuperIO) continue;
+            bool gpu = hw.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel;
+            if (gpu) GpuName ??= hw.Name;
+            if (hw.HardwareType != HardwareType.SuperIO && !gpu) continue;
             foreach (var ctl in hw.Sensors.Where(x => x.SensorType == SensorType.Control && x.Control != null))
             {
-                var rpm = hw.Sensors.FirstOrDefault(x => x.SensorType == SensorType.Fan && x.Index == ctl.Index);
-                _channels.Add(new SuperIoFan(hw, ctl, rpm));
+                var rpm = hw.Sensors.FirstOrDefault(x => x.SensorType == SensorType.Fan && x.Index == ctl.Index)
+                          ?? (gpu ? hw.Sensors.FirstOrDefault(x => x.SensorType == SensorType.Fan) : null);
+                _channels.Add(new SuperIoFan(hw, ctl, rpm, gpu));
             }
         }
     }
@@ -103,14 +109,17 @@ public sealed class MotherboardBackend : IHardwareBackend
         public float? ValueC => s.Value is float v && !float.IsNaN(v) && v > -50 && v < 150 ? v : null;
     }
 
-    sealed class SuperIoFan(IHardware hw, ISensor control, ISensor? rpm) : IFanChannel
+    /// <summary>A fan LibreHardwareMonitor can drive: a motherboard header, or (optionally) a graphics-card fan.</summary>
+    sealed class SuperIoFan(IHardware hw, ISensor control, ISensor? rpm, bool isGpu) : IFanChannel
     {
         float? _lastSet;
         bool _released;
+        bool _touched;   // GPU fans are only ever handed back if Freedom Fan actually changed them
 
         public string Id => control.Identifier.ToString();
         public string DefaultName => $"{hw.Name} · {control.Name}";
         public bool IsPump => false;
+        public bool IsGpu => isGpu;
         public bool Controllable => true;
         public int? Rpm => rpm?.Value is float v ? (int)v : null;
         public float? DutyPercent => control.Value;
@@ -122,11 +131,14 @@ public sealed class MotherboardBackend : IHardwareBackend
             control.Control!.SetSoftware(percent);
             _lastSet = percent;
             _released = false;
+            _touched = true;
         }
 
         public void ReleaseToSystem()
         {
             if (_released) return;
+            // Never touch a GPU fan we haven't driven: that could reset a curve set in AMD/NVIDIA software.
+            if (isGpu && !_touched) { _released = true; return; }
             control.Control!.SetDefault();
             _lastSet = null;
             _released = true;

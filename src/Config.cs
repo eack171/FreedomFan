@@ -135,6 +135,9 @@ public sealed class AppConfig
     /// <summary>"Auto" = look for an NZXT Kraken; "Off" = this PC doesn't have one, don't look.</summary>
     public string KrakenMode { get; set; } = "Auto";
 
+    /// <summary>Let Freedom Fan control graphics-card fans too (off: the graphics driver keeps them).</summary>
+    public bool GpuFanControl { get; set; } = false;
+
     /// <summary>Auto learns how each fan affects its temperature and uses that (otherwise: setpoint curve only).</summary>
     public bool LearningEnabled { get; set; } = true;
 

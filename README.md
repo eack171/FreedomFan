@@ -53,8 +53,11 @@ until you switch a fan to Auto or Manual.
 | Liquid | 30 °C | 42 °C |
 | Other sensors | 40 °C | 70 °C |
 
-GPU fans are left to the graphics driver (AMD/NVIDIA). A GPU row (50 / 80 °C) appears in Settings only
-when a case fan follows a GPU temperature.
+GPU fans are left to the graphics driver (AMD/NVIDIA) unless you turn on **Settings → Control GPU fans
+too**. Then GPU fans get their own cards (Auto follows the GPU temperature by default) and a GPU over its
+Max + 5 °C forces fans to 100%. Not every card allows apps to set its fans (many AMD RX 7000 cards keep
+it in firmware); the Devices panel says if yours doesn't. The GPU row (50 / 80 °C) appears in Settings
+when GPU fan control is on or a case fan follows a GPU temperature.
 
 ### Safety
 - A **CPU or liquid sensor 5 °C above its Max** forces every fan to 100% (in every mode except System).

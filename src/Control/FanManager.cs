@@ -6,7 +6,7 @@ namespace FanPilot.Control;
 
 public sealed record SensorDto(string Id, string Name, string DefaultName, string Kind, float? Value);
 public sealed record ChannelDto(
-    string Id, string Name, string Mode, bool Controllable, bool IsPump,
+    string Id, string Name, string Mode, bool Controllable, bool IsPump, bool IsGpu,
     float? Duty, int? Rpm, float ManualPercent, List<string> SourceSensorIds, string? EffectiveSource, List<string> EffectiveSources,
     float MinPercent, string? Override, CalibrationResult? Calibration, string? CalibrationStatus,
     int LearnProgress, double? LearnEffectPer10, bool LearnActive);
@@ -136,6 +136,14 @@ public sealed class FanManager : BackgroundService
                     case "autocheckupdates": _cfg.AutoCheckUpdates = v.GetBoolean(); break;
                     case "minimizetotray": _cfg.MinimizeToTray = v.GetBoolean(); break;
                     case "krakenmode": _cfg.KrakenMode = v.GetString() == "Off" ? "Off" : "Auto"; ApplyKrakenMode(); break;
+                    case "gpufancontrol":
+                        bool on = v.GetBoolean();
+                        if (!on)   // hand GPU fans straight back to the graphics driver
+                            foreach (var g in _backends.SelectMany(b => b.Channels).Where(c => c.IsGpu))
+                                try { g.ReleaseToSystem(); } catch { }
+                        _cfg.GpuFanControl = on;
+                        EnsureChannels();
+                        break;
                     case "learningenabled": _cfg.LearningEnabled = v.GetBoolean(); break;
                     case "autobalance": _cfg.AutoBalance = Math.Clamp(v.GetInt32(), 0, 100); break;
                     case "traystyle": _cfg.TrayStyle = v.GetString() == "Flag" ? "Flag" : "Clear"; break;
@@ -448,7 +456,8 @@ public sealed class FanManager : BackgroundService
         if (added) ConfigStore.Save(_cfg);
     }
 
-    IEnumerable<IFanChannel> AllChannels() => _backends.SelectMany(b => b.Channels);
+    // GPU fans only exist for Freedom Fan when "Control GPU fans" is on.
+    IEnumerable<IFanChannel> AllChannels() => _backends.SelectMany(b => b.Channels).Where(c => !c.IsGpu || _cfg.GpuFanControl);
     IEnumerable<ITempSensor> AllSensors() => _backends.SelectMany(b => b.Sensors);
 
     void Tick()
@@ -490,7 +499,8 @@ public sealed class FanManager : BackgroundService
         foreach (var s in sensors)
         {
             if (s.ValueC is not float v) continue;
-            if (s.Kind is SensorKind.Other or SensorKind.Gpu) continue;   // GPU cooling is the graphics driver's job
+            if (s.Kind == SensorKind.Other) continue;
+            if (s.Kind == SensorKind.Gpu && !_cfg.GpuFanControl) continue;   // GPU cooling is the graphics driver's job
             float limit = SetpointFor(s.Kind).MaxC + _cfg.EmergencyMarginC;
             if (v >= limit) { critical = true; alerts.Add($"{SensorName(s)} at {v:0.0} °C, {_cfg.EmergencyMarginC:0} °C over its Max setpoint: all fans forced to 100%."); }
         }
@@ -589,7 +599,7 @@ public sealed class FanManager : BackgroundService
                         _learn.Observe(Learner.Key(ch.Id, sid), sid, ltemp, ld, level, now, dt);
 
             chDtos.Add(new ChannelDto(
-                ch.Id, Name(ch), (ch.Controllable ? cc.Mode : FanMode.System).ToString(), ch.Controllable, ch.IsPump,
+                ch.Id, Name(ch), (ch.Controllable ? cc.Mode : FanMode.System).ToString(), ch.Controllable, ch.IsPump, ch.IsGpu,
                 ch.DutyPercent, ch.Rpm, cc.ManualPercent,
                 cc.SourceSensorIds ?? (cc.SourceSensorId != null ? new List<string> { cc.SourceSensorId } : new List<string>()),
                 src, srcs, min, overrideReason,
@@ -602,6 +612,16 @@ public sealed class FanManager : BackgroundService
         // --- snapshot + history ---
         var devices = new List<DeviceDto>();
         foreach (var e in _deviceErrors) devices.Add(new DeviceDto("Startup", null, e));
+        if (_cfg.GpuFanControl && _mb != null)
+        {
+            int gpuFans = AllChannels().Count(c => c.IsGpu);
+            devices.Add(new DeviceDto(_mb.GpuName ?? "Graphics card",
+                gpuFans > 0 ? $"GPU fan control on: {gpuFans} fan control{(gpuFans == 1 ? "" : "s")} found."
+                            : "GPU fan control is on, but this card doesn't let Windows apps set its fan speed.",
+                gpuFans > 0 ? null : (_mb.GpuName?.Contains("AMD", StringComparison.OrdinalIgnoreCase) == true || _mb.GpuName?.Contains("Radeon", StringComparison.OrdinalIgnoreCase) == true
+                    ? "Many AMD Radeon cards (especially RX 7000) keep fan control in the card's firmware; use AMD Software's Fan Tuning instead."
+                    : null)));
+        }
         if (_kraken != null)
             devices.Add(_kraken.ProductId == null
                 ? new DeviceDto("NZXT Kraken", "Not detected. That's fine if this PC doesn't have one: turn Kraken support off in Settings.", null)
@@ -645,6 +665,7 @@ public sealed class FanManager : BackgroundService
     {
         var cpu = sensors.FirstOrDefault(s => s.Kind == SensorKind.Cpu)?.Id;
         var liquid = sensors.FirstOrDefault(s => s.Kind == SensorKind.Liquid && s.ValueC != null)?.Id;
+        if (ch.IsGpu) return sensors.FirstOrDefault(s => s.Kind == SensorKind.Gpu)?.Id ?? cpu;
         return ch.IsPump ? cpu ?? liquid : liquid ?? cpu;
     }
 

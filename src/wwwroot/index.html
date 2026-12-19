@@ -142,6 +142,10 @@
       </fieldset>
       <fieldset>
         <legend>General</legend>
+        <label class="check"><input type="checkbox" name="gpuFanControl"> Control GPU fans too (advanced)</label>
+        <p class="note">Off: your graphics driver (AMD Software / NVIDIA) keeps the GPU fans. On: they appear as fan cards, and a GPU
+          over its Max + 5 °C forces fans to 100%. Not every card allows it; Devices will say if yours doesn't.
+          Turn off any custom fan tuning in AMD Software first, or the two will fight.</p>
         <label>NZXT Kraken <select name="krakenMode"><option value="Auto">Detect automatically</option><option value="Off">This PC doesn't have one</option></select></label>
         <label>Tray icon shows <select name="traySensorId" id="traySelect"></select></label>
         <label>Tray icon style <select name="trayStyle"><option value="Clear">Clear (most readable)</option><option value="Flag">Flag (stars and stripes)</option></select></label>

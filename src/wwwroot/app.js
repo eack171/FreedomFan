@@ -148,7 +148,7 @@ function createCard(c) {
   const el = document.createElement("div");
   el.className = "fan";
   el.innerHTML = `
-    <div class="fan-top"><div class="fan-name" title="Click to rename"></div><button class="renameBtn" title="Rename">✎</button>${c.isPump ? '<span class="tag">pump</span>' : ""}</div>
+    <div class="fan-top"><div class="fan-name" title="Click to rename"></div><button class="renameBtn" title="Rename">✎</button>${c.isPump ? '<span class="tag">pump</span>' : c.isGpu ? '<span class="tag">GPU</span>' : ""}</div>
     <div class="fan-nums"><div><b class="rpm"></b><span>RPM</span></div><div><b class="duty"></b><span>%</span></div></div>
     <div class="learnBadge"></div>
     <div class="seg mode"><button data-mode="Auto">Auto</button><button data-mode="Manual">Manual</button><button data-mode="System">System</button></div>
@@ -309,7 +309,7 @@ $("#openSettings").onclick = async () => {
   try { $("#autoStart").checked = (await (await fetch("/api/autostart")).json()).enabled; } catch { }
   saveStatus("Changes save automatically");
   const gpuIds = new Set((state?.sensors || []).filter(x => x.kind === "Gpu").map(x => x.id));
-  $("#gpuRow").hidden = !(state?.channels || []).some(c => (c.effectiveSources || []).some(id => gpuIds.has(id)));
+  $("#gpuRow").hidden = !pick(cfg, "gpuFanControl") && !(state?.channels || []).some(c => (c.effectiveSources || []).some(id => gpuIds.has(id)));
   for (const el of form.elements) {
     if (!el.name) continue;
     if (el.id === "traySelect") continue;
@@ -328,6 +328,7 @@ async function patchSetting(obj) {
     if (!r.ok) throw new Error(await r.text() || r.status);
     lastCfg = await r.json();
     saveStatus("Saved ✓", "ok");
+    if ("gpuFanControl" in obj) $("#gpuRow").hidden = !obj.gpuFanControl;
     window.chrome?.webview?.postMessage({ type: "settingsChanged" });
     // the server may have adjusted the value (e.g. kept Max above Idle): show what was stored
     form.querySelectorAll("[data-sp]").forEach(el => { if (document.activeElement !== el) el.value = getPath(lastCfg, el.dataset.sp); });
