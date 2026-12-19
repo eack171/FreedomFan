@@ -230,11 +230,6 @@ FreedomFan.exe --uninstall   remove the service; fans go back to BIOS / Kraken c
 FreedomFan.exe --tray        start in the tray only (used at Windows login)
 ```
 
-## Building it yourself
-Every push to `main` builds FreedomFan.exe on GitHub and publishes it as a new release automatically.
-To build locally, install the .NET 8 SDK (x64) and double-click **Build FreedomFan.exe.bat**: you get
-`dist\FreedomFan.exe`.
-
 ## Troubleshooting
 - **Kraken not detected / not answering:**
   - Quit NZXT CAM completely.

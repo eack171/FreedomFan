@@ -4,6 +4,7 @@ name: Build FreedomFan.exe
 on:
   push:
     branches: [main]
+    paths-ignore: ['README.md', '.github/workflows/check.yml']   # docs-only changes don't make a new release
   workflow_dispatch:
 permissions:
   contents: write
