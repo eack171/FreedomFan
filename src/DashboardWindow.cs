@@ -59,6 +59,7 @@ public static class DashboardWindow
         List<(string Id, string Name, string Kind, float? Value)> _sensors = new();
         string? _traySensor;
         bool _minimizeToTray = true;
+        string _trayStyle = "Flag";
         readonly Dictionary<string, (float Idle, float Max)> _setpoints = new();
         DateTime _cfgAt = DateTime.MinValue;
 
@@ -75,6 +76,8 @@ public static class DashboardWindow
             _tray.ContextMenuStrip.Opening += (_, _) => BuildMenu();
 
             _timer.Tick += async (_, _) => await RefreshAsync();
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => _marshal.BeginInvoke(UpdateTray);
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, _) => _marshal.BeginInvoke(UpdateTray);
             _timer.Start();
             _ = RefreshAsync();
 
@@ -150,6 +153,7 @@ public static class DashboardWindow
                     var r = cfg.RootElement;
                     _traySensor = Str(r, "traySensorId");
                     _minimizeToTray = !Has(r, "minimizeToTray", out var mt) || mt.ValueKind != JsonValueKind.False;
+                    _trayStyle = Str(r, "trayStyle") ?? "Flag";
                     _setpoints.Clear();
                     foreach (var k in new[] { "Cpu", "Gpu", "Liquid", "Other" })
                         if (Has(r, k, out var sp)) _setpoints[k] = (Num(sp, "idleC"), Num(sp, "maxC"));
@@ -215,12 +219,23 @@ public static class DashboardWindow
         /// Draws the temperature as a little flag: navy with two white stars and red-white stripes along the
         /// bottom. The number turns gold above the Idle setpoint, and the whole icon goes red at Max.
         /// </summary>
+        [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
+        [DllImport("user32.dll")] static extern uint GetDpiForSystem();
+
+        /// <summary>The tray's real icon size right now (follows Windows display scaling).</summary>
+        static int TrayIconSize()
+        {
+            try { return Math.Clamp(GetSystemMetricsForDpi(49 /* SM_CXSMICON */, GetDpiForSystem()), 16, 64); }
+            catch { return Math.Max(16, SystemInformation.SmallIconSize.Width); }
+        }
+
         void DrawIcon(float? value, string kind)
         {
-            const int S = 32;
+            int S = TrayIconSize();          // drawn at the exact pixel size, so it's sharp at any scaling
             var sp = _setpoints.TryGetValue(kind, out var x) ? x : (Idle: 50f, Max: 80f);
             bool hot = value is float hv && hv >= sp.Max;
             bool warm = value is float wv && wv > sp.Idle && !hot;
+            bool big = _trayStyle == "Big";
 
             Color navy = Color.FromArgb(60, 59, 110), red = Color.FromArgb(178, 34, 52), alarm = Color.FromArgb(198, 40, 40);
             using var bmp = new Bitmap(S, S);
@@ -228,29 +243,46 @@ public static class DashboardWindow
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                using var shape = Rounded(new Rectangle(0, 0, S - 1, S - 1), 7);
+                g.ScaleTransform(S / 32f, S / 32f);   // design in a 32×32 grid, render at the real size
+                using var shape = Rounded(new Rectangle(0, 0, 31, 31), big ? 5 : 7);
                 g.SetClip(shape);
 
                 using (var b = new SolidBrush(value == null ? Color.FromArgb(90, 90, 100) : hot ? alarm : navy))
-                    g.FillRectangle(b, 0, 0, S, S);
+                    g.FillRectangle(b, 0, 0, 32, 32);
 
-                // stripes along the bottom
                 Color s1 = hot ? Color.White : red, s2 = hot ? Color.FromArgb(153, 20, 26) : Color.White;
-                for (int i = 0; i < 3; i++)
-                    using (var b = new SolidBrush(i % 2 == 0 ? s1 : s2))
-                        g.FillRectangle(b, 0, 23 + i * 3, S, 3);
+                if (big)
+                {
+                    // just a thin red-white-red band so the number can use the whole tile
+                    using (var b1 = new SolidBrush(s1)) { g.FillRectangle(b1, 0, 28, 32, 1.5f); g.FillRectangle(b1, 0, 31, 32, 1.5f); }
+                    using (var b2 = new SolidBrush(s2)) g.FillRectangle(b2, 0, 29.5f, 32, 1.5f);
+                }
+                else
+                {
+                    for (int i = 0; i < 3; i++)
+                        using (var b = new SolidBrush(i % 2 == 0 ? s1 : s2))
+                            g.FillRectangle(b, 0, 23 + i * 3, 32, 3);
+                    foreach (var cx in new[] { 4.5f, 27.5f })
+                        using (var st = StarPath(cx, 4.5f, 2.8f, 1.1f)) g.FillPath(Brushes.White, st);
+                }
 
-                // two stars up top
-                foreach (var cx in new[] { 4.5f, 27.5f })
-                    using (var st = StarPath(cx, 4.5f, 2.8f, 1.1f)) g.FillPath(Brushes.White, st);
-
-                // the temperature, with a thin dark outline so it stays readable on any background
                 string txt = value is float t ? (t >= 99.5f ? "99" : Math.Round(t).ToString("0")) : "--";
                 using var text = new GraphicsPath();
                 using var fam = new FontFamily("Segoe UI");
                 using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                text.AddString(txt, fam, (int)FontStyle.Bold, txt.Length >= 2 ? 18f : 21f, new RectangleF(0, -1, S, 26), sf);
-                using (var outline = new Pen(Color.FromArgb(130, 0, 0, 0), 2.2f) { LineJoin = LineJoin.Round })
+                float em = big ? (txt.Length >= 2 ? 25f : 29f) : (txt.Length >= 2 ? 18f : 21f);
+                var box = big ? new RectangleF(-2, -1, 36, 30) : new RectangleF(0, -1, 32, 26);
+                text.AddString(txt, fam, (int)FontStyle.Bold, em, box, sf);
+                if (big)
+                {
+                    // squeeze the digits a little wider-than-tall so two of them fill the width
+                    var bounds = text.GetBounds();
+                    using var fit = new Matrix();
+                    float sx = Math.Min(1.15f, 30f / Math.Max(1, bounds.Width));
+                    fit.Translate(16, 14); fit.Scale(sx, 1); fit.Translate(-16, -14);
+                    text.Transform(fit);
+                }
+                using (var outline = new Pen(Color.FromArgb(130, 0, 0, 0), big ? 1.6f : 2.2f) { LineJoin = LineJoin.Round })
                     g.DrawPath(outline, text);
                 using (var fill = new SolidBrush(warm ? Color.FromArgb(255, 209, 102) : Color.White))
                     g.FillPath(fill, text);

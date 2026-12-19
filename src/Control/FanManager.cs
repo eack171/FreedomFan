@@ -124,6 +124,7 @@ public sealed class FanManager : BackgroundService
                     case "allowunknownkraken": _cfg.AllowUnknownKraken = v.GetBoolean(); break;
                     case "autocheckupdates": _cfg.AutoCheckUpdates = v.GetBoolean(); break;
                     case "minimizetotray": _cfg.MinimizeToTray = v.GetBoolean(); break;
+                    case "traystyle": _cfg.TrayStyle = v.GetString() == "Big" ? "Big" : "Flag"; break;
                     case "traysensorid":
                         var t = v.ValueKind == JsonValueKind.String ? v.GetString() : null;
                         _cfg.TraySensorId = string.IsNullOrEmpty(t) ? null : t; break;

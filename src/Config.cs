@@ -133,6 +133,9 @@ public sealed class AppConfig
     /// <summary>Which sensor the taskbar tray icon shows. Null = the CPU.</summary>
     public string? TraySensorId { get; set; }
 
+    /// <summary>Tray icon look: "Flag" (stars and stripes) or "Big" (the number fills the icon).</summary>
+    public string TrayStyle { get; set; } = "Flag";
+
     /// <summary>Closing the window leaves Freedom Fan running in the tray.</summary>
     public bool MinimizeToTray { get; set; } = true;
 
