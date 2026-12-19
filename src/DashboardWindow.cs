@@ -222,10 +222,6 @@ public static class DashboardWindow
 
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
-        /// <summary>
-        /// Draws the temperature as a little flag: navy with two white stars and red-white stripes along the
-        /// bottom. The number turns gold above the Idle setpoint, and the whole icon goes red at Max.
-        /// </summary>
         [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
         [DllImport("user32.dll")] static extern uint GetDpiForSystem();
 
@@ -242,64 +238,112 @@ public static class DashboardWindow
             var sp = _setpoints.TryGetValue(kind, out var x) ? x : (Idle: 50f, Max: 80f);
             bool hot = value is float hv && hv >= sp.Max;
             bool warm = value is float wv && wv > sp.Idle && !hot;
-            bool big = _trayStyle == "Big";
+            string txt = value is float t ? (t >= 99.5f ? "99" : Math.Round(t).ToString("0")) : "--";
 
-            Color navy = Color.FromArgb(60, 59, 110), red = Color.FromArgb(178, 34, 52), alarm = Color.FromArgb(198, 40, 40);
             using var bmp = new Bitmap(S, S);
             using (var g = Graphics.FromImage(bmp))
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                g.ScaleTransform(S / 32f, S / 32f);   // design in a 32×32 grid, render at the real size
-                using var shape = Rounded(new Rectangle(0, 0, 31, 31), big ? 5 : 7);
-                g.SetClip(shape);
-
-                using (var b = new SolidBrush(value == null ? Color.FromArgb(90, 90, 100) : hot ? alarm : navy))
-                    g.FillRectangle(b, 0, 0, 32, 32);
-
-                Color s1 = hot ? Color.White : red, s2 = hot ? Color.FromArgb(153, 20, 26) : Color.White;
-                if (big)
-                {
-                    // just a thin red-white-red band so the number can use the whole tile
-                    using (var b1 = new SolidBrush(s1)) { g.FillRectangle(b1, 0, 28, 32, 1.5f); g.FillRectangle(b1, 0, 31, 32, 1.5f); }
-                    using (var b2 = new SolidBrush(s2)) g.FillRectangle(b2, 0, 29.5f, 32, 1.5f);
-                }
-                else
-                {
-                    for (int i = 0; i < 3; i++)
-                        using (var b = new SolidBrush(i % 2 == 0 ? s1 : s2))
-                            g.FillRectangle(b, 0, 23 + i * 3, 32, 3);
-                    foreach (var cx in new[] { 4.5f, 27.5f })
-                        using (var st = StarPath(cx, 4.5f, 2.8f, 1.1f)) g.FillPath(Brushes.White, st);
-                }
-
-                string txt = value is float t ? (t >= 99.5f ? "99" : Math.Round(t).ToString("0")) : "--";
-                using var text = new GraphicsPath();
-                using var fam = new FontFamily("Segoe UI");
-                text.AddString(txt, fam, (int)FontStyle.Bold, 20f, new PointF(0, 0), StringFormat.GenericTypographic);
-
-                // Scale the actual drawn digits to fit their area (whatever the font's real width is).
-                // Big: nearly the whole tile above the thin stripe. Flag: between the stars and the stripes.
-                var area = big ? new RectangleF(1.5f, 2f, 29f, 24.5f) : new RectangleF(3f, 8f, 26f, 14f);
-                var b0 = text.GetBounds();
-                if (b0.Width > 0 && b0.Height > 0)
-                {
-                    float k = Math.Min(area.Width / b0.Width, area.Height / b0.Height);
-                    using var fit = new Matrix();
-                    fit.Translate(area.X + area.Width / 2, area.Y + area.Height / 2);
-                    fit.Scale(k, k);
-                    fit.Translate(-(b0.X + b0.Width / 2), -(b0.Y + b0.Height / 2));
-                    text.Transform(fit);
-                }
-                using (var outline = new Pen(Color.FromArgb(130, 0, 0, 0), big ? 1.6f : 2.2f) { LineJoin = LineJoin.Round })
-                    g.DrawPath(outline, text);
-                using (var fill = new SolidBrush(warm ? Color.FromArgb(255, 209, 102) : Color.White))
-                    g.FillPath(fill, text);
+                if (_trayStyle == "Flag") DrawFlagStyle(g, S, txt, value == null, warm, hot);
+                else DrawClearStyle(g, S, txt, value == null, warm, hot);
             }
             var h = bmp.GetHicon();
             _tray.Icon = Icon.FromHandle(h);
             if (_lastHicon != IntPtr.Zero) DestroyIcon(_lastHicon);
             _lastHicon = h;
+        }
+
+        static (FontFamily Family, FontStyle Style)? _digitFont;
+
+        /// <summary>A tall, narrow font so two digits can be as big as possible: Bahnschrift (built into Windows 10/11).</summary>
+        static (FontFamily, FontStyle) DigitFont()
+        {
+            if (_digitFont is { } f) return f;
+            foreach (var (name, style) in new[] { ("Bahnschrift SemiBold SemiCondensed", FontStyle.Regular), ("Bahnschrift", FontStyle.Bold), ("Segoe UI", FontStyle.Bold) })
+            {
+                try { var fam = new FontFamily(name); _digitFont = (fam, style); return (fam, style); } catch { }
+            }
+            _digitFont = (FontFamily.GenericSansSerif, FontStyle.Bold);
+            return _digitFont.Value;
+        }
+
+        /// <summary>
+        /// "Clear" (default): the number as big as the icon allows, drawn as real pixel-aligned text so it's crisp,
+        /// on a background whose colour is the status: navy = fine, amber = above Idle, red = at Max.
+        /// A thin red-white stripe along the bottom keeps the flag theme where there's room for it.
+        /// </summary>
+        static void DrawClearStyle(Graphics g, int S, string txt, bool noData, bool warm, bool hot)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Color bg = noData ? Color.FromArgb(95, 95, 105) : hot ? Color.FromArgb(211, 47, 47) : warm ? Color.FromArgb(245, 183, 0) : Color.FromArgb(43, 42, 92);
+            Color fg = warm ? Color.FromArgb(29, 28, 58) : Color.White;
+            using var shape = Rounded(new Rectangle(0, 0, S - 1, S - 1), Math.Max(2, S / 8));
+            g.SetClip(shape);
+            using (var b = new SolidBrush(bg)) g.FillRectangle(b, 0, 0, S, S);
+
+            int strip = 0;
+            if (S >= 20)
+            {
+                strip = Math.Max(2, S / 10);
+                int half = Math.Max(1, strip / 2);
+                using var top = new SolidBrush(hot ? Color.White : Color.FromArgb(178, 34, 52));
+                using var bottom = new SolidBrush(hot ? Color.FromArgb(153, 20, 26) : Color.White);
+                g.FillRectangle(top, 0, S - strip, S, half);
+                g.FillRectangle(bottom, 0, S - strip + half, S, strip - half);
+            }
+
+            // Find the biggest size whose actual ink fits, then draw it as hinted text centred on that ink.
+            var (fam, style) = DigitFont();
+            float availW = S - 1, availH = S - strip - 2;
+            float em = S * 1.4f;
+            RectangleF ink = RectangleF.Empty;
+            for (; em > 5; em -= 0.5f)
+            {
+                using var p = new GraphicsPath();
+                p.AddString(txt, fam, (int)style, em, new PointF(0, 0), StringFormat.GenericTypographic);
+                ink = p.GetBounds();
+                if (ink.Width <= availW && ink.Height <= availH) break;
+            }
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            using var font = new Font(fam, em, style, GraphicsUnit.Pixel);
+            using var brush = new SolidBrush(fg);
+            float x0 = (S - ink.Width) / 2f - ink.X, y0 = ((S - strip) - ink.Height) / 2f - ink.Y;
+            g.DrawString(txt, font, brush, (float)Math.Round(x0), (float)Math.Round(y0), StringFormat.GenericTypographic);
+        }
+
+        /// <summary>"Flag": navy with two stars and red-white stripes along the bottom.</summary>
+        static void DrawFlagStyle(Graphics g, int S, string txt, bool noData, bool warm, bool hot)
+        {
+            Color navy = Color.FromArgb(60, 59, 110), red = Color.FromArgb(178, 34, 52), alarm = Color.FromArgb(198, 40, 40);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.ScaleTransform(S / 32f, S / 32f);   // designed in a 32×32 grid, rendered at the real size
+            using var shape = Rounded(new Rectangle(0, 0, 31, 31), 7);
+            g.SetClip(shape);
+            using (var b = new SolidBrush(noData ? Color.FromArgb(90, 90, 100) : hot ? alarm : navy))
+                g.FillRectangle(b, 0, 0, 32, 32);
+            Color s1 = hot ? Color.White : red, s2 = hot ? Color.FromArgb(153, 20, 26) : Color.White;
+            for (int i = 0; i < 3; i++)
+                using (var b = new SolidBrush(i % 2 == 0 ? s1 : s2))
+                    g.FillRectangle(b, 0, 23 + i * 3, 32, 3);
+            foreach (var cx in new[] { 4.5f, 27.5f })
+                using (var st = StarPath(cx, 4.5f, 2.8f, 1.1f)) g.FillPath(Brushes.White, st);
+
+            var (fam, style) = DigitFont();
+            using var text = new GraphicsPath();
+            text.AddString(txt, fam, (int)style, 20f, new PointF(0, 0), StringFormat.GenericTypographic);
+            var area = new RectangleF(3f, 8f, 26f, 14f);
+            var b0 = text.GetBounds();
+            if (b0.Width > 0 && b0.Height > 0)
+            {
+                float k = Math.Min(area.Width / b0.Width, area.Height / b0.Height);
+                using var fit = new Matrix();
+                fit.Translate(area.X + area.Width / 2, area.Y + area.Height / 2);
+                fit.Scale(k, k);
+                fit.Translate(-(b0.X + b0.Width / 2), -(b0.Y + b0.Height / 2));
+                text.Transform(fit);
+            }
+            using (var fill = new SolidBrush(warm ? Color.FromArgb(255, 209, 102) : Color.White))
+                g.FillPath(fill, text);
         }
 
         static GraphicsPath StarPath(float cx, float cy, float ro, float ri)

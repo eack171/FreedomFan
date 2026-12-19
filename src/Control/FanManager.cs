@@ -138,7 +138,7 @@ public sealed class FanManager : BackgroundService
                     case "krakenmode": _cfg.KrakenMode = v.GetString() == "Off" ? "Off" : "Auto"; ApplyKrakenMode(); break;
                     case "learningenabled": _cfg.LearningEnabled = v.GetBoolean(); break;
                     case "autobalance": _cfg.AutoBalance = Math.Clamp(v.GetInt32(), 0, 100); break;
-                    case "traystyle": _cfg.TrayStyle = v.GetString() == "Big" ? "Big" : "Flag"; break;
+                    case "traystyle": _cfg.TrayStyle = v.GetString() == "Flag" ? "Flag" : "Clear"; break;
                     case "traysensorid":
                         var t = v.ValueKind == JsonValueKind.String ? v.GetString() : null;
                         _cfg.TraySensorId = string.IsNullOrEmpty(t) ? null : t; break;

@@ -82,9 +82,10 @@ when a case fan follows a GPU temperature.
 ### Taskbar tray icon
 - **Shows a live temperature.** Pick which one by right-clicking the icon or in Settings.
 - **Two styles:**
-  - **Flag:** stars and stripes.
-  - **Big number:** the temperature fills the icon.
-- **Warns by colour:** the number turns gold above Idle, and the icon goes red at Max.
+  - **Clear** (default): the biggest, crispest number the icon allows, in a tall narrow font, with a thin
+    red-white stripe along the bottom. Its background colour is the status: navy when fine, amber above
+    Idle, red at Max.
+  - **Flag:** stars and stripes; the number turns gold above Idle and the icon goes red at Max.
 - **Always sharp:** drawn at exactly the size Windows uses for your display scaling.
 - Left-click opens the control panel. Closing the window keeps Freedom Fan running in the tray (can be
   turned off in Settings).

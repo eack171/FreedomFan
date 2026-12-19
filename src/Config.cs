@@ -107,7 +107,7 @@ public sealed class Setpoint
 public sealed class AppConfig
 {
     /// <summary>Bumped when defaults change, so older config files can be brought up to date once.</summary>
-    public int ConfigVersion { get; set; } = 2;
+    public int ConfigVersion { get; set; } = 3;
 
     /// <summary>Written into backups only: a readable list of which sensor each fan follows.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -153,8 +153,8 @@ public sealed class AppConfig
     /// <summary>Which sensor the taskbar tray icon shows. Null = the CPU.</summary>
     public string? TraySensorId { get; set; }
 
-    /// <summary>Tray icon look: "Flag" (stars and stripes) or "Big" (the number fills the icon).</summary>
-    public string TrayStyle { get; set; } = "Flag";
+    /// <summary>Tray icon look: "Clear" (biggest, most readable number) or "Flag" (stars and stripes).</summary>
+    public string TrayStyle { get; set; } = "Clear";
 
     /// <summary>Closing the window leaves Freedom Fan running in the tray.</summary>
     public bool MinimizeToTray { get; set; } = true;
@@ -192,11 +192,18 @@ public static class ConfigStore
             if (File.Exists(FilePath))
             {
                 var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), Json) ?? new AppConfig();
-                if (!File.ReadAllText(FilePath).Contains("\"ConfigVersion\""))
+                var text = File.ReadAllText(FilePath);
+                if (!text.Contains("\"ConfigVersion\""))
                 {
                     // v1 → v2: CPU Max default went from 85 °C to 75 °C.
                     if (cfg.Cpu.MaxC == 85) cfg.Cpu.MaxC = 75;
                     cfg.ConfigVersion = 2;
+                }
+                if (cfg.ConfigVersion < 3 || !text.Contains("\"ConfigVersion\""))
+                {
+                    // v3: the redesigned, more readable "Clear" tray icon becomes the default.
+                    cfg.TrayStyle = "Clear";
+                    cfg.ConfigVersion = 3;
                     try { Save(cfg); } catch { }
                 }
                 return cfg;
