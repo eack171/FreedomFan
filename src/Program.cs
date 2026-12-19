@@ -201,6 +201,7 @@ api.MapGet("/screen/preview.png", (ScreenController sc) =>
 
 // In-app updates.
 api.MapGet("/update", (Updater u) => Results.Ok(u.Info()));
+api.MapPost("/update/whatsnew/seen", (Updater u) => { u.WhatsNewSeen(); return Results.NoContent(); });
 api.MapPost("/update/check", async (Updater u) => { await u.CheckAsync(); return Results.Ok(u.Info()); });
 api.MapPost("/update/apply", (Updater u) =>
 {

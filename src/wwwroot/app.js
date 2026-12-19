@@ -65,6 +65,7 @@ function render(s) {
   for (const id of [...cards.keys()]) if (!s.channels.some(c => c.id === id)) { cards.get(id).el.remove(); cards.delete(id); }
 
   renderLearning(s);
+  updateKrakenTab(s);
   $("#devices").innerHTML = s.devices.map(d =>
     `<div class="device"><b>${esc(d.name)}</b> ${d.info ? `<span class="note">${esc(d.info)}</span>` : ""}
      ${d.error ? `<div class="err">${esc(d.error)}</div>` : ""}</div>`).join("") || `<div class="note">No devices.</div>`;
@@ -385,14 +386,34 @@ $("#eggPick").onclick = () => {
 };
 $("#eggReset").onclick = async () => { await send("POST", "/api/egg/reset").catch(console.error); showEgg(); };
 
+// ---------- tabs ----------
+let currentTab = "fans";
+try { currentTab = localStorage.getItem("ff.tab") || "fans"; } catch { }
+function showTab(name) {
+  if (name === "kraken" && $("#krakenTab").disabled) name = "fans";
+  currentTab = name;
+  try { localStorage.setItem("ff.tab", name); } catch { }
+  $("#tabs").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll(".tab-page").forEach(p => p.hidden = p.dataset.page !== name);
+  if (name === "graphs") { refreshCharts(); window.dispatchEvent(new Event("resize")); }
+}
+$("#tabs").onclick = (e) => { const b = e.target.closest("button"); if (b && !b.disabled) showTab(b.dataset.tab); };
+// The Kraken tab is only available while a Kraken is connected (and Kraken support isn't switched off).
+function updateKrakenTab(s) {
+  const kraken = (s.channels || []).some(c => c.id.startsWith("kraken/")) && (s.devices || []).some(d => /kraken/i.test(d.name) && !/not detected/i.test(d.info || ""));
+  const tab = $("#krakenTab");
+  tab.disabled = !kraken;
+  tab.title = kraken ? "" : "No NZXT Kraken is connected (or Kraken support is off in Settings)";
+  if (!kraken && currentTab === "kraken") showTab("fans");
+}
+
 // ---------- Kraken screen ----------
 let screen = null, screenBusy = false;
 async function pollScreen() {
   try {
     screen = await (await fetch("/api/screen")).json();
   } catch { return; }
-  const panel = $("#screenPanel");
-  panel.hidden = !screen.supported && !(state?.channels || []).some(c => c.id.startsWith("kraken/"));
+  $("#screenPanel").querySelectorAll("button, select, input").forEach(el => el.disabled = !screen.supported);
   $("#screenStatus").textContent = !screen.supported ? (screen.error || "Not available")
     : screen.error ? screen.error
     : screen.fps ? `streaming ${screen.fps} fps` : "";
@@ -456,10 +477,18 @@ setInterval(pollScreen, 1000);
 pollScreen();
 
 // ---------- updates ----------
-let pageBuild = null, applying = false;
+let pageBuild = null, applying = false, restartDeadline = 0, whatsNewShown = false;
+const fmtLeft = (sec) => sec == null ? "" : sec < 5 ? "a few seconds left" : sec < 60 ? `about ${Math.round(sec / 5) * 5 || 5} s left`
+  : `about ${Math.ceil(sec / 60)} min left`;
+function updateBarText(text, progress) {
+  $("#updateText").textContent = text;
+  $("#updateProgress").hidden = progress == null;
+  if (progress != null) $("#updateProgressBar").style.width = Math.min(100, progress) + "%";
+}
 function showUpdate(u) {
   if (pageBuild === null) pageBuild = u.currentBuild;
   else if (u.currentBuild !== pageBuild) { location.reload(); return; }   // new version is running
+  if (!whatsNewShown && u.whatsNewFrom != null && u.whatsNewFrom < u.currentBuild) { whatsNewShown = true; showWhatsNew(u.whatsNewFrom, u.currentBuild); }
   $("#versionNote").textContent = `You have ${u.current}.` +
     (u.error ? " " + u.error : u.available ? ` ${u.latest} is available.` : u.checkedAt ? " You're up to date." : "");
   const us = $("#updateNowSettings");
@@ -467,14 +496,35 @@ function showUpdate(u) {
   us.textContent = u.latest ? `Update to ${u.latest}` : "Update now";
   const bar = $("#updateBar");
   bar.hidden = !(u.available || u.busy || (applying && u.error));
-  $("#updateText").textContent = u.busy ? (u.status || "Updating…")
-    : u.error && applying ? u.error
-    : `Freedom Fan ${u.latest} is available (you have ${u.current}).`;
+  if (u.busy) {
+    if ((u.status || "").startsWith("Restarting")) restartDeadline = Date.now() + (u.eta ?? u.restartSeconds) * 1000;
+    updateBarText(`${u.status || "Updating…"} · ${fmtLeft(u.eta)}`, u.progress);
+  } else if (u.error && applying) updateBarText(u.error, null);
+  else updateBarText(`Freedom Fan ${u.latest} is available (you have ${u.current}).`, null);
   $("#updateNow").hidden = u.busy;
   if (!u.busy) applying = false;
 }
+// While the service restarts it can't answer, so the page counts down by itself.
+function restartCountdown() {
+  if (!restartDeadline) return;
+  const left = Math.max(0, (restartDeadline - Date.now()) / 1000);
+  $("#updateBar").hidden = false; $("#updateNow").hidden = true;
+  updateBarText(left > 0 ? `Restarting into the new version · ${fmtLeft(left)}` : "Restarting into the new version · almost there…", 100 - Math.min(4, left));
+}
+async function showWhatsNew(from, to) {
+  let log = [];
+  try { log = await (await fetch("/changelog.json")).json(); } catch { }
+  const entries = log.filter(e => e.build > from && e.build <= to && e.changes.length);
+  $("#whatsNewTitle").textContent = `Updated to build-${to}`;
+  $("#whatsNewList").innerHTML = entries.length
+    ? entries.map(e => `<h3>build-${e.build}<span>${esc(e.date)}</span></h3><ul>${e.changes.map(c => `<li>${esc(c)}</li>`).join("")}</ul>`).join("")
+    : `<p class="note">Improvements and fixes since build-${from}.</p>`;
+  $("#whatsNew").showModal();
+}
+$("#whatsNewOk").onclick = () => { $("#whatsNew").close(); send("POST", "/api/update/whatsnew/seen").catch(console.error); };
 async function pollUpdate() {
-  try { showUpdate(await (await fetch("/api/update")).json()); } catch { }
+  try { showUpdate(await (await fetch("/api/update")).json()); }
+  catch { if (applying || restartDeadline) restartCountdown(); }
 }
 $("#updateNow").onclick = async () => {
   applying = true;
@@ -544,9 +594,10 @@ $("#cfgFile").onchange = async (e) => {
   const r = await fetch("/api/config/import", { method: "POST", headers: { [TOKEN_HEADER]: TOKEN, "Content-Type": "application/json" }, body: await f.text() });
   if (r.ok) { alert("Settings restored."); dlg.close("cancel"); } else alert("Couldn't restore: " + await r.text());
 };
-setInterval(pollUpdate, 3000);
+setInterval(pollUpdate, 1000);
 pollUpdate();
 
+showTab(currentTab);
 connect();
 refreshCharts();
 setInterval(() => refreshCharts(), 5000);

@@ -22,23 +22,25 @@
   </header>
 
   <div id="updateBar" class="update-bar" hidden>
-    <span id="updateText"></span>
+    <div class="update-main">
+      <span id="updateText"></span>
+      <div class="update-progress" id="updateProgress" hidden><i id="updateProgressBar"></i></div>
+    </div>
     <button id="updateNow">Update now</button>
   </div>
   <div id="alerts"></div>
 
   <main>
-    <section class="panel" id="tempsPanel">
-      <div class="panel-head">
-        <h2>Temperatures</h2>
-        <div class="readouts" id="readouts"></div>
-        <div class="seg" id="range">
-          <button data-r="600" class="on">10 min</button><button data-r="3600">1 h</button><button data-r="86400">24 h</button>
-        </div>
-      </div>
-      <div id="tempChart" class="chart"></div>
-    </section>
+    <div class="overview">
+      <div class="readouts" id="readouts"></div>
+      <nav class="tabs" id="tabs">
+        <button data-tab="fans" class="on">Fans</button>
+        <button data-tab="graphs">Graphs</button>
+        <button data-tab="kraken" id="krakenTab" title="">Kraken</button>
+      </nav>
+    </div>
 
+    <div class="tab-page" data-page="fans">
     <section>
       <div class="section-head"><h2 class="section-title">Fans</h2><button class="linkish" id="toggleUnused" hidden></button></div>
       <div id="fans" class="fans"></div>
@@ -56,7 +58,31 @@
         Fans use the setpoint curve until they've learned enough, then run at the quietest speed that holds your target.</p>
     </section>
 
-    <section class="panel" id="screenPanel" hidden>
+    <section class="panel">
+      <div class="panel-head"><h2>Devices</h2><div class="spacer"></div><button class="ghost" id="copyDiag">Copy diagnostics</button></div>
+      <div id="devices" class="devices"></div>
+    </section>
+    </div>
+
+    <div class="tab-page" data-page="graphs" hidden>
+    <section class="panel" id="tempsPanel">
+      <div class="panel-head">
+        <h2>Temperatures</h2>
+        <div class="seg" id="range">
+          <button data-r="600" class="on">10 min</button><button data-r="3600">1 h</button><button data-r="86400">24 h</button>
+        </div>
+      </div>
+      <div id="tempChart" class="chart"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Fan speed (%)</h2></div>
+      <div id="dutyChart" class="chart"></div>
+    </section>
+    </div>
+
+    <div class="tab-page" data-page="kraken" hidden>
+    <section class="panel" id="screenPanel">
       <div class="panel-head"><h2>Kraken screen</h2><span class="note" id="screenStatus"></span></div>
       <div class="screen">
         <div class="screen-preview"><img id="screenImg" alt=""><span id="screenLiquid">Kraken's own<br>liquid temperature</span></div>
@@ -87,16 +113,7 @@
         </div>
       </div>
     </section>
-
-    <section class="panel">
-      <div class="panel-head"><h2>Fan speed (%)</h2></div>
-      <div id="dutyChart" class="chart"></div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head"><h2>Devices</h2><div class="spacer"></div><button class="ghost" id="copyDiag">Copy diagnostics</button></div>
-      <div id="devices" class="devices"></div>
-    </section>
+    </div>
   </main>
 
   <div id="egg" class="egg" hidden>
@@ -113,6 +130,12 @@
       </div>
     </div>
   </div>
+
+  <dialog id="whatsNew" class="whats-new">
+    <h2 id="whatsNewTitle">What's new</h2>
+    <div id="whatsNewList"></div>
+    <div class="actions"><button id="whatsNewOk">Got it</button></div>
+  </dialog>
 
   <dialog id="settings">
     <form method="dialog" id="settingsForm">

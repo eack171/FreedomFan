@@ -94,8 +94,11 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   turned off in Settings).
 
 ### Control panel
-- Live temperatures plus temperature and fan-speed graphs (10 min / 1 h / 24 h), with an American-flag
-  top bar.
+- An American-flag top bar and your key temperatures always on show, then three tabs:
+  - **Fans**: fan cards, *What Auto has learned*, and Devices.
+  - **Graphs**: temperature and fan-speed graphs (10 min / 1 h / 24 h).
+  - **Kraken**: the Kraken screen controls. The tab is greyed out when no Kraken is connected or
+    Kraken support is switched off.
 - **Settings save the moment you change them** ("Saved ✓").
 - **Copy diagnostics** (Devices panel) gathers everything needed to troubleshoot, including recent errors.
 
@@ -105,6 +108,9 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   crashes, and shows the tray icon at login.
 - **Updates:**
   - **Update now** appears when a newer build is out (it checks on start and every 6 hours).
+  - While updating, a progress bar shows the time left: download (from the measured speed), install,
+    then the restart, which is timed on your PC so the estimate improves with every update.
+  - After the restart, **What's new** lists the changes in every build since the one you had.
   - **Install update from file** installs a FreedomFan.exe you downloaded yourself.
   - Either way, your settings, fan names, calibration and learning carry over.
 - **Back up / Restore settings**: everything in one `.json` file, including which sensor each fan follows.

@@ -36,6 +36,71 @@ public sealed class Updater
 
     public bool Available => LatestBuild is int l && l > CurrentBuild && _downloadUrl != null;
 
+    // ---------- progress / time left ----------
+    public double Progress { get; private set; }          // 0–100, for the progress bar
+    public int? EtaSeconds { get; private set; }          // whole update, from now
+    double _speed;                                         // download bytes/s (smoothed)
+
+    // ---------- across the restart ----------
+    // Before restarting we note the old build and the time; the new version reads it back to learn how long
+    // a restart takes on this PC (for the next estimate) and to show "What's new" since the old build.
+    sealed class UpdateState
+    {
+        public int? FromBuild { get; set; }
+        public DateTime? RestartStartedUtc { get; set; }
+        public double? LastRestartSeconds { get; set; }
+        public int? WhatsNewFrom { get; set; }
+    }
+    static readonly string StatePath = Path.Combine(ConfigStore.Dir, "update-state.json");
+    UpdateState _state = new();
+
+    public Updater()
+    {
+        try
+        {
+            if (File.Exists(StatePath)) _state = System.Text.Json.JsonSerializer.Deserialize<UpdateState>(File.ReadAllText(StatePath)) ?? new();
+            if (_state.RestartStartedUtc is DateTime started)
+            {
+                _state.LastRestartSeconds = Math.Clamp((DateTime.UtcNow - started).TotalSeconds, 2, 120);
+                if (_state.FromBuild is int from && CurrentBuild > from) _state.WhatsNewFrom = from;
+                _state.RestartStartedUtc = null;
+                SaveState();
+            }
+        }
+        catch { _state = new(); }
+    }
+
+    void SaveState()
+    {
+        try
+        {
+            Directory.CreateDirectory(ConfigStore.Dir);
+            File.WriteAllText(StatePath, System.Text.Json.JsonSerializer.Serialize(_state));
+        }
+        catch { }
+    }
+
+    /// <summary>The build you updated from, until you've seen "What's new".</summary>
+    public int? WhatsNewFrom => _state.WhatsNewFrom;
+    public void WhatsNewSeen() { _state.WhatsNewFrom = null; SaveState(); }
+
+    double RestartEstimate => _state.LastRestartSeconds ?? (WindowsServiceHelpers.IsWindowsService() ? 8 : 6);
+    const double CheckEstimate = 2, InstallEstimate = 1;
+
+    void Phase(string status, double progress, double secondsLeft)
+    {
+        Status = status;
+        Progress = progress;
+        EtaSeconds = (int)Math.Ceiling(secondsLeft);
+    }
+
+    void NoteRestart()
+    {
+        _state.FromBuild = CurrentBuild;
+        _state.RestartStartedUtc = DateTime.UtcNow;
+        SaveState();
+    }
+
     static HttpClient CreateClient()
     {
         var h = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
@@ -55,6 +120,10 @@ public sealed class Updater
         error = Error,
         busy = Busy,
         checkedAt = CheckedAt,
+        progress = Math.Round(Progress, 1),
+        eta = EtaSeconds,
+        restartSeconds = Math.Round(RestartEstimate),
+        whatsNewFrom = WhatsNewFrom,
     };
 
     sealed record Asset(string Name, [property: JsonPropertyName("browser_download_url")] string Url, long Size, string? Digest);
@@ -112,25 +181,37 @@ public sealed class Updater
         bool swapped = false;
         try
         {
-            // 1) download
-            Status = "Downloading…";
+            // 1) download, with a running time-left estimate from the measured speed
+            _speed = 0;
+            Phase("Downloading…", 0, 30 + CheckEstimate + InstallEstimate + RestartEstimate);
             using (var resp = await Http.GetAsync(_downloadUrl, HttpCompletionOption.ResponseHeadersRead))
             {
                 resp.EnsureSuccessStatusCode();
                 await using var src = await resp.Content.ReadAsStreamAsync();
                 await using var dst = File.Create(incoming);
                 var buf = new byte[81920];
-                long total = 0; int read;
+                long total = 0, sinceTick = 0; int read;
+                var tick = System.Diagnostics.Stopwatch.StartNew();
                 while ((read = await src.ReadAsync(buf)) > 0)
                 {
                     await dst.WriteAsync(buf.AsMemory(0, read));
-                    total += read;
-                    if (_size > 0) Status = $"Downloading… {total * 100 / _size}%";
+                    total += read; sinceTick += read;
+                    if (tick.ElapsedMilliseconds >= 500)
+                    {
+                        double now = sinceTick / tick.Elapsed.TotalSeconds;
+                        _speed = _speed == 0 ? now : 0.7 * _speed + 0.3 * now;
+                        sinceTick = 0; tick.Restart();
+                        if (_size > 0 && _speed > 0)
+                        {
+                            double left = (_size - total) / _speed + CheckEstimate + InstallEstimate + RestartEstimate;
+                            Phase($"Downloading… {total * 100 / _size}% ({_speed / 1048576:0.0} MB/s)", total * 85.0 / _size, left);
+                        }
+                    }
                 }
             }
 
             // 2) verify
-            Status = "Checking download…";
+            Phase("Checking download…", 88, CheckEstimate + InstallEstimate + RestartEstimate);
             if (_sha256 != null)
             {
                 await using var f = File.OpenRead(incoming);
@@ -140,14 +221,15 @@ public sealed class Updater
             VerifyIsFreedomFan(incoming);
 
             // 3) swap files
-            Status = "Installing…";
+            Phase("Installing…", 92, InstallEstimate + RestartEstimate);
             if (File.Exists(old)) File.Delete(old);
             File.Move(exe, old);
             swapped = true;
             File.Move(incoming, exe);
 
             // 4) restart (settings live in ProgramData, so the new version picks them up as-is)
-            Status = "Restarting…";
+            Phase("Restarting…", 96, RestartEstimate);
+            NoteRestart();
             await RestartAsync(exe, stopHost);
         }
         catch (Exception ex)
@@ -157,7 +239,7 @@ public sealed class Updater
                 try { File.Move(old, exe); } catch { }
             }
             try { File.Delete(incoming); } catch { }
-            lock (_lock) { Error = "Update failed: " + ex.Message; Status = null; Busy = false; }
+            lock (_lock) { Error = "Update failed: " + ex.Message; Status = null; Busy = false; EtaSeconds = null; Progress = 0; }
         }
     }
 
@@ -177,14 +259,15 @@ public sealed class Updater
         bool swapped = false;
         try
         {
-            Status = "Checking file…";
+            Phase("Checking file…", 40, CheckEstimate + InstallEstimate + RestartEstimate);
             VerifyIsFreedomFan(IncomingPath);
-            Status = "Installing…";
+            Phase("Installing…", 80, InstallEstimate + RestartEstimate);
             if (File.Exists(old)) File.Delete(old);
             File.Move(exe, old);
             swapped = true;
             File.Move(IncomingPath, exe);
-            Status = "Restarting…";
+            Phase("Restarting…", 96, RestartEstimate);
+            NoteRestart();
             await RestartAsync(exe, stopHost);
         }
         catch (Exception ex)

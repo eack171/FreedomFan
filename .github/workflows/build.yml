@@ -12,6 +12,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # full history + tags, for the changelog
+      - name: Changelog (built into the exe, and this release's notes)
+        shell: bash
+        run: |
+          python .github/changelog.py ${{ github.run_number }} > src/wwwroot/changelog.json
+          python .github/changelog.py ${{ github.run_number }} --notes > release-notes.md
+          cat release-notes.md
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
@@ -26,5 +34,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="build-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" dist/FreedomFan.exe --title "Freedom Fan ${tag}" --latest \
-            --notes "Automatic build of ${GITHUB_SHA::7}. Download FreedomFan.exe below, double-click it and accept the admin prompt."
+          gh release create "$tag" dist/FreedomFan.exe --title "Freedom Fan ${tag}" --latest --notes-file release-notes.md
