@@ -95,3 +95,5 @@ header button.ghost {
   box-shadow: 0 1px 3px rgba(0,0,0,.35);
 }
 header button.ghost:hover { background: #4b4a88; }
+.section-head { display: flex; align-items: baseline; gap: 12px; }
+button.linkish { background: none; border: 0; color: var(--accent); padding: 0; font-size: 12px; }

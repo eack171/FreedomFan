@@ -5,6 +5,13 @@ const COLORS = ["#4cc2ff", "#ff7a59", "#4ade80", "#c084fc", "#ffd166", "#f472b6"
 const $ = (s, el = document) => el.querySelector(s);
 let state = null, range = 600, sensorNames = {}, channelNames = {};
 const cards = new Map();
+// Headers with nothing plugged in (never seen spinning) are tucked away after a few seconds.
+const maxRpmSeen = {}; const firstSeen = {}; let showUnused = false;
+function isUnused(c) {
+  maxRpmSeen[c.id] = Math.max(maxRpmSeen[c.id] || 0, c.rpm || 0);
+  firstSeen[c.id] ??= Date.now();
+  return maxRpmSeen[c.id] === 0 && c.mode === "System" && !c.calibrationStatus && Date.now() - firstSeen[c.id] > 8000;
+}
 
 // ---------- API ----------
 async function send(method, url, body) {
@@ -45,6 +52,11 @@ function render(s) {
     `<div class="readout"><b>${x.value.toFixed(1)}°</b><span>${esc(x.name)}</span></div>`).join("");
 
   s.channels.forEach(renderFan);
+  const unused = s.channels.filter(isUnused);
+  s.channels.forEach(c => { const k = cards.get(c.id); if (k) k.el.hidden = !showUnused && unused.includes(c); });
+  const tb = $("#toggleUnused");
+  tb.hidden = unused.length === 0;
+  tb.textContent = showUnused ? "Hide empty headers" : `Show ${unused.length} empty header${unused.length === 1 ? "" : "s"}`;
   for (const id of [...cards.keys()]) if (!s.channels.some(c => c.id === id)) { cards.get(id).el.remove(); cards.delete(id); }
 
   $("#devices").innerHTML = s.devices.map(d =>
@@ -201,6 +213,7 @@ document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => {
   if (confirm(`Switch every fan to ${b.dataset.all}?`)) send("POST", `/api/all/${b.dataset.all}`).catch(console.error);
 });
 
+$("#toggleUnused").onclick = () => { showUnused = !showUnused; if (state) render(state); };
 $("#calAll").onclick = () => {
   if (confirm("Calibrate every fan? Each one is run to 100%, slowed until it stops, then restarted. " +
               "It takes about a minute per fan and will be loud for a bit. Best done while the PC is idle."))

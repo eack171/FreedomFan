@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using HidSharp;
+using Microsoft.Win32.SafeHandles;
 
 namespace FanPilot.Hardware;
 
@@ -40,6 +42,15 @@ public sealed class KrakenBackend : IHardwareBackend
     HidStream? _stream;
     int _outLen = 64;
     bool _zeroPrefix;          // some Windows HID stacks want a 0x00 report-id byte in front
+    bool _useControl;          // send commands as HID SET_REPORT on the control pipe instead of WriteFile
+    bool _writeOk = true;      // false = monitor-only (we can hear the Kraken but it won't take commands)
+    SafeFileHandle? _ctrl;
+    public string? LastProbe { get; private set; }
+
+    [DllImport("hid.dll", SetLastError = true)]
+    static extern bool HidD_SetOutputReport(SafeFileHandle h, byte[] buf, int len);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
     int _failures;
     readonly object _io = new();
 
@@ -90,28 +101,52 @@ public sealed class KrakenBackend : IHardwareBackend
             stream.ReadTimeout = 1000;
             stream.WriteTimeout = 2000;
 
-            foreach (bool zero in new[] { false, true })
+            _stream = stream; _outLen = outLen; _zeroPrefix = false;
+
+            // 1) Just listen: many Krakens stream status reports on their own.
+            var heard = Listen(1500);
+            bool hearsStatus = heard.Any(r => r.Length > 1 && r[0] == 0x75 && r[1] == 0x01);
+            LastProbe = "heard: " + (heard.Count == 0 ? "nothing" :
+                string.Join(", ", heard.Take(6).Select(r => BitConverter.ToString(r, 0, Math.Min(6, r.Length)))));
+
+            // 2) Commands over the interrupt pipe (WriteFile), then 3) over the control pipe (SET_REPORT).
+            foreach (bool control in new[] { false, true })
             {
-                _stream = stream; _outLen = outLen; _zeroPrefix = zero;
+                _useControl = control;
+                string how = control ? "control pipe" : "interrupt pipe";
                 try
                 {
+                    if (control) OpenControlHandle(dev.DevicePath);
                     Write(0x70, 0x02, 0x01, 0xB8, 0x01);
                     Write(0x70, 0x01);
                     Write(0x74, 0x01);
                     if (ReadUntil(0x75, 0x01, out _) != null)
                     {
+                        _writeOk = true;
                         OnConnected(dev);
                         return true;
                     }
-                    tried.Add($"{desc}{(zero ? " (00 prefix)" : "")}: no reply");
+                    tried.Add($"{desc} {how}: sent, no reply");
                 }
                 catch (Exception ex)
                 {
-                    tried.Add($"{desc}{(zero ? " (00 prefix)" : "")}: {ex.Message}");
+                    tried.Add($"{desc} {how}: {ex.Message}");
                 }
             }
+
+            // 4) Couldn't command it, but it talks: connect read-only so you at least get liquid temp and pump RPM.
+            if (hearsStatus)
+            {
+                _writeOk = false; _useControl = false;
+                OnConnected(dev);
+                Error = "The Kraken is sending readings, but it isn't accepting speed commands yet, so it's shown read-only. " +
+                        "Please send the diagnostics again. Details: " + string.Join(" | ", tried) + " | " + LastProbe;
+                return true;
+            }
+            tried.Add(LastProbe);
             _stream = null;
             try { stream.Dispose(); } catch { }
+            _ctrl?.Dispose(); _ctrl = null; _useControl = false;
         }
 
         var nzxt = NzxtProcesses();
@@ -122,6 +157,32 @@ public sealed class KrakenBackend : IHardwareBackend
         return false;
     }
 
+    void OpenControlHandle(string path)
+    {
+        _ctrl?.Dispose();
+        _ctrl = CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (_ctrl.IsInvalid) throw new IOException($"couldn't open control handle (error {Marshal.GetLastWin32Error()})");
+    }
+
+    /// <summary>Collect whatever input reports arrive within the given time, without sending anything.</summary>
+    List<byte[]> Listen(int ms)
+    {
+        var got = new List<byte[]>();
+        var until = DateTime.UtcNow.AddMilliseconds(ms);
+        int old = _stream!.ReadTimeout;
+        _stream.ReadTimeout = 300;
+        try
+        {
+            while (DateTime.UtcNow < until && got.Count < 20)
+            {
+                try { got.Add(_stream.Read()); } catch (TimeoutException) { }
+            }
+        }
+        catch { }
+        finally { _stream.ReadTimeout = old; }
+        return got;
+    }
+
     void OnConnected(HidDevice dev)
     {
         ProductId = dev.ProductID;
@@ -130,7 +191,7 @@ public sealed class KrakenBackend : IHardwareBackend
         _failures = 0;
         Error = null;
 
-        try
+        if (_writeOk) try
         {
             Write(0x10, 0x01);
             var fw = ReadUntil(0x11, 0x01, out var o);
@@ -146,8 +207,8 @@ public sealed class KrakenBackend : IHardwareBackend
         if (_channels.Count == 0)
         {
             _sensors.Add(new LiquidSensor(this));
-            _channels.Add(new KrakenChannel(this, channel: 0x01, isPump: true, canControl));
-            _channels.Add(new KrakenChannel(this, channel: 0x02, isPump: false, canControl));
+            _channels.Add(new KrakenChannel(this, channel: 0x01, isPump: true, canControl && _writeOk));
+            _channels.Add(new KrakenChannel(this, channel: 0x02, isPump: false, canControl && _writeOk));
         }
         foreach (var c in _channels.OfType<KrakenChannel>()) c.ResetWriteState();
         _log.LogInformation("Kraken: {Name} pid=0x{Pid:X4} fw={Fw} verified={V} zeroPrefix={Z}",
@@ -189,7 +250,7 @@ public sealed class KrakenBackend : IHardwareBackend
         if (_stream == null) return;
         try
         {
-            Write(0x74, 0x01);
+            if (_writeOk) Write(0x74, 0x01);
             var r = ReadUntil(0x75, 0x01, out var o);
             if (r == null) throw new TimeoutException("no status reply");
             LiquidC = r[o + 15] + r[o + 16] / 10f;
@@ -252,7 +313,12 @@ public sealed class KrakenBackend : IHardwareBackend
             var buf = new byte[_outLen];
             int at = _zeroPrefix ? 1 : 0;
             Array.Copy(data, 0, buf, at, Math.Min(data.Length, buf.Length - at));
-            _stream!.Write(buf);
+            if (_useControl)
+            {
+                if (_ctrl == null || !HidD_SetOutputReport(_ctrl, buf, buf.Length))
+                    throw new IOException($"SET_REPORT failed (error {Marshal.GetLastWin32Error()})");
+            }
+            else _stream!.Write(buf);
         }
     }
 
@@ -285,6 +351,7 @@ public sealed class KrakenBackend : IHardwareBackend
             foreach (var c in _channels) { try { c.ReleaseToSystem(); } catch { } }
             _stream.Dispose();
         }
+        _ctrl?.Dispose();
     }
 
     sealed class LiquidSensor(KrakenBackend k) : ITempSensor

@@ -135,7 +135,7 @@ public sealed class FanManager : BackgroundService
             sb.AppendLine($"Freedom Fan {typeof(FanManager).Assembly.GetName().Version} on {Environment.OSVersion}");
             sb.AppendLine("NZXT processes: " + string.Join(", ", KrakenBackend.NzxtProcesses()));
             sb.AppendLine(KrakenBackend.HidReport());
-            if (_kraken != null) sb.AppendLine($"Kraken: connected={_kraken.Connected} pid={_kraken.ProductId:X4} fw={_kraken.Firmware} error={_kraken.Error}");
+            if (_kraken != null) sb.AppendLine($"Kraken: connected={_kraken.Connected} pid={_kraken.ProductId:X4} fw={_kraken.Firmware} error={_kraken.Error}\nKraken probe: {_kraken.LastProbe}");
             foreach (var e in _deviceErrors) sb.AppendLine("Startup error: " + e);
             foreach (var ch in AllChannels()) sb.AppendLine($"Channel {ch.Id} '{ch.DefaultName}' controllable={ch.Controllable} rpm={ch.Rpm} duty={ch.DutyPercent}");
             foreach (var se in AllSensors()) sb.AppendLine($"Sensor {se.Id} '{se.Name}' {se.Kind} {se.ValueC}");
