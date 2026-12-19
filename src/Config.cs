@@ -33,6 +33,8 @@ public sealed class ChannelConfig
     public List<string>? SourceSensorIds { get; set; }
     /// <summary>Lowest duty the app will ever command (except System). Pumps are clamped to at least 30.</summary>
     public float? MinPercent { get; set; }
+    /// <summary>Hidden from the fan list (e.g. a header with nothing plugged in). Doesn't change control.</summary>
+    public bool Hidden { get; set; }
     /// <summary>Optional custom Auto curve. When null, Auto uses the idle/max setpoints.</summary>
     public List<CurvePoint>? Curve { get; set; }
     /// <summary>Result of the last Calibrate run, if any.</summary>
@@ -47,6 +49,13 @@ public sealed class CalibrationResult
     public float? StopsAtPercent { get; set; }
     /// <summary>Lowest duty that got it spinning again from a stop.</summary>
     public float? StartsAtPercent { get; set; }
+    /// <summary>Lowest speed it kept turning at on the way down (before it stopped).</summary>
+    public float? LowestRunningPercent { get; set; }
+    /// <summary>RPM at the lowest speed tested (for fans that never stop).</summary>
+    public int? MinRpm { get; set; }
+    /// <summary>Anything worth telling you, e.g. the header doesn't seem to change the fan's speed.</summary>
+    public string? Warning { get; set; }
+    /// <summary>The speed curve: RPM at each step from 100% down.</summary>
     public List<RpmPoint> Points { get; set; } = new();
 }
 

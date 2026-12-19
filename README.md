@@ -30,9 +30,18 @@ until you switch a fan to Auto or Manual.
   - **Manual**: a fixed speed you set with a slider.
   - **System**: hands the fan back to the BIOS (or, for the Kraken, to a sensible built-in curve).
 - **Rename** any fan (✎ on its card) and any temperature sensor (Settings → Sensor names).
-- **Calibrate** (per fan, or *Calibrate all*): finds each fan's top speed and the lowest speed it
-  reliably runs at, and sets its Minimum so it can never stall. Takes about a minute per fan.
-- **Empty headers** (nothing plugged in) are tucked away behind a "Show empty headers" link.
+- **Calibrate** (per fan, or *Calibrate all*): measures the fan's speed at each setting (waiting for
+  the speed to settle, not a fixed delay), finds where it stops and where it restarts from a standstill,
+  and sets its Minimum safely above both. The card shows the measured speed curve, and a warning if
+  the speed barely changes (usually a 3-pin fan on a header in PWM mode; switch it to DC in the BIOS).
+- **Identify**: spins one fan up, down and up again over about 8 seconds so you can see which one it is.
+- **Hide**: removes a fan card from the list without changing how that fan is controlled. Empty
+  headers (nothing plugged in) are tucked away automatically. Use *Show N hidden fans* to see them again.
+- **Duplicate detection**: if a header is really reading the same fan as another (for example the
+  pump's speed wire plugged into a motherboard header, or a splitter), the card says so and offers to hide it.
+  Pump wires are found automatically. Other duplicates are found when you press **Identify**: any other
+  header whose speed follows that fan gets marked as a copy. Fans don't report their brand or model,
+  so the card describes the fan from its measured speed instead (for example "likely a 120 mm fan").
 
 ### Learning Auto mode
 - Auto learns from normal use, separately for every fan:

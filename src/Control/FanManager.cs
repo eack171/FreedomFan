@@ -6,10 +6,10 @@ namespace FanPilot.Control;
 
 public sealed record SensorDto(string Id, string Name, string DefaultName, string Kind, float? Value);
 public sealed record ChannelDto(
-    string Id, string Name, string Mode, bool Controllable, bool IsPump, bool IsGpu,
+    string Id, string Name, string Mode, bool Controllable, bool IsPump, bool IsGpu, bool Hidden,
     float? Duty, int? Rpm, float ManualPercent, List<string> SourceSensorIds, string? EffectiveSource, List<string> EffectiveSources,
     float MinPercent, string? Override, CalibrationResult? Calibration, string? CalibrationStatus,
-    int LearnProgress, double? LearnEffectPer10, bool LearnActive);
+    int LearnProgress, double? LearnEffectPer10, bool LearnActive, string? SameAs, string? FanType);
 public sealed record UsualDto(string SensorId, string Name, double?[] ByLevel);
 public sealed record DeviceDto(string Name, string? Info, string? Error);
 public sealed record StateDto(
@@ -26,6 +26,7 @@ public sealed class ChannelPatch
     public string? SourceSensorId { get; set; }
     public List<string>? SourceSensorIds { get; set; }
     public bool ClearSource { get; set; }
+    public bool? Hidden { get; set; }
     public float? MinPercent { get; set; }
     public List<CurvePoint>? Curve { get; set; }
 }
@@ -71,19 +72,103 @@ public sealed class FanManager : BackgroundService
     // ---------- calibration ----------
     // One fan at a time: spin to 100% for max RPM, step down to find where it stops, then step up
     // from the stop to find where it restarts. Minimum speed becomes "starts at" + 5%.
-    enum CalPhase { Max, Down, Up }
+    //   Max:      100%, wait for the RPM to settle → top speed
+    //   Curve:    90, 80, … % (down to the pump's floor, or 0% for fans) → speed curve, until it stops
+    //   Prime:    spin it back up a little above the last speed it was turning at
+    //   Fine:     from there, down in 2% steps → where exactly it stalls
+    //   Stopped:  hold until it has truly stopped (0 RPM for 3 s)
+    //   Restart:  up in 2% steps from there, giving it time to spin up → lowest speed that restarts it
+    // Each step waits only until the RPM has settled (stable for ~1.5 s), with a time limit.
+    enum CalPhase { Max, Curve, Prime, Fine, Stopped, Restart }
     sealed class CalJob
     {
         public required string Id;
         public CalPhase Phase = CalPhase.Max;
         public float Duty = 100;
         public DateTime StepStart;
+        public float LastRunning = 100;
+        public DateTime? ZeroSince;
+        public readonly List<(DateTime T, int Rpm)> Samples = new();
         public CalibrationResult Result = new();
     }
     readonly Queue<string> _calQueue = new();
     CalJob? _cal;
     string? _calMessage;
-    const double MaxSettleSec = 7, StepSettleSec = 4;
+    // per-step timing: at least MinSettle, at most MaxSettle (spin-up from a stop gets longer)
+    const double MinSettleSec = 2.5, MaxSettleSec = 8, MaxSettleTopSec = 10, SpinUpSec = 6;
+
+    // identify: 100% → low → 100% so you can see/hear which fan it is
+    readonly Dictionary<string, DateTime> _identify = new();
+    // Duplicates: other headers whose speed followed this fan during Identify, or a header tracking the pump.
+    readonly Dictionary<string, (int High, int Low)> _idWatch = new();   // other fan → RPM while ours was at 100% / low
+    readonly Dictionary<string, string> _sameAs = new();                  // fan id → the fan it duplicates
+    readonly Dictionary<string, List<int>> _rpmHistory = new();
+    public bool Identify(string id)
+    {
+        lock (_lock)
+        {
+            if (!AllChannels().Any(c => c.Id == id && c.Controllable)) return false;
+            _identify[id] = DateTime.UtcNow;
+            foreach (var k in _idWatch.Keys.Where(k => k.StartsWith(id + ">")).ToList()) _idWatch.Remove(k);
+            return true;
+        }
+    }
+
+    void WatchOthers(string id, bool high)
+    {
+        foreach (var other in AllChannels().Where(c => c.Id != id && !_identify.ContainsKey(c.Id)))
+        {
+            var key = id + ">" + other.Id;
+            var cur = _idWatch.GetValueOrDefault(key);
+            int rpm = other.Rpm ?? 0;
+            _idWatch[key] = high ? (Math.Max(cur.High, rpm), cur.Low) : (cur.High, cur.Low == 0 ? rpm : Math.Min(cur.Low, rpm));
+        }
+    }
+
+    /// <summary>Another header whose speed dropped a lot when only our fan was slowed down is reading the same fan.</summary>
+    void ConcludeIdentify(string id)
+    {
+        foreach (var (key, v) in _idWatch.Where(kv => kv.Key.StartsWith(id + ">")).ToList())
+        {
+            var other = key[(id.Length + 1)..];
+            if (v.High > 300 && v.Low < v.High * 0.75) { _sameAs[other] = id; _sameAs.Remove(id); }
+            else if (_sameAs.GetValueOrDefault(other) == id) _sameAs.Remove(other);
+            _idWatch.Remove(key);
+        }
+    }
+
+    /// <summary>A motherboard header running at pump speed and tracking the Kraken pump is the pump's speed wire.</summary>
+    void DetectPumpTach()
+    {
+        var pump = AllChannels().FirstOrDefault(c => c.IsPump);
+        if (pump == null || !_rpmHistory.TryGetValue(pump.Id, out var ph) || ph.Count < 30) return;
+        foreach (var ch in AllChannels().Where(c => !c.IsPump && !c.Id.StartsWith("kraken/")))
+        {
+            if (!_rpmHistory.TryGetValue(ch.Id, out var h) || h.Count < 30) continue;
+            int n = Math.Min(h.Count, ph.Count);
+            var ratios = Enumerable.Range(0, n).Where(i => h[^(i + 1)] > 800 && ph[^(i + 1)] > 800)
+                .Select(i => h[^(i + 1)] / (double)ph[^(i + 1)]).ToList();
+            if (ratios.Count < 25) continue;
+            double mean = ratios.Average(), sd = Math.Sqrt(ratios.Average(r => (r - mean) * (r - mean)));
+            if (mean is > 0.8 and < 1.25 && sd / mean < 0.05) _sameAs.TryAdd(ch.Id, pump.Id);
+        }
+    }
+
+    /// <summary>What kind of fan the calibration found, in plain words.</summary>
+    static string? FanType(IFanChannel ch, CalibrationResult? cal)
+    {
+        if (ch.IsPump) return "Pump";
+        if (cal?.MaxRpm is not int max) return null;
+        string control = cal.Warning != null ? "3-pin fan (speed not adjustable on this header's mode)" : "speed-controlled fan";
+        string size = max switch
+        {
+            < 1300 => "likely a 140 mm or quiet 120 mm fan",
+            < 2200 => "likely a 120 mm fan",
+            < 3200 => "likely a high-speed 120 mm or 92 mm fan",
+            _ => "a very fast fan (or a pump/speed wire)",
+        };
+        return $"{char.ToUpper(control[0])}{control[1..]} · {size}";
+    }
 
     public FanManager(AppConfig cfg, ILogger<FanManager> log) { _cfg = cfg; _log = log; }
 
@@ -384,6 +469,7 @@ public sealed class FanManager : BackgroundService
             }
             else if (p.SourceSensorId != null) { c.SourceSensorId = p.SourceSensorId; c.SourceSensorIds = null; }
             if (p.MinPercent is float mn) c.MinPercent = Math.Clamp(mn, 0, 100);
+            if (p.Hidden is bool h) c.Hidden = h;
             if (p.Curve is { Count: >= 2 }) c.Curve = p.Curve.OrderBy(x => x.TempC)
                 .Select(x => new CurvePoint { TempC = x.TempC, Percent = Math.Clamp(x.Percent, 0, 100) }).ToList();
             if (_rt.TryGetValue(p.Id, out var rt)) rt.AutoTarget = -1;
@@ -587,6 +673,13 @@ public sealed class FanManager : BackgroundService
                        "). Quit it from the tray or Task Manager so it doesn't fight Freedom Fan over the Kraken.");
 
         bool safety = critical || pumpStalled;
+        foreach (var ch in AllChannels())
+        {
+            if (!_rpmHistory.TryGetValue(ch.Id, out var hist)) _rpmHistory[ch.Id] = hist = new();
+            hist.Add(ch.Rpm ?? 0);
+            if (hist.Count > 120) hist.RemoveAt(0);
+        }
+        if (now.Second % 10 == 0) DetectPumpTach();
         if (safety && (_cal != null || _calQueue.Count > 0))
         {
             _calQueue.Clear(); _cal = null;
@@ -613,6 +706,21 @@ public sealed class FanManager : BackgroundService
             string? overrideReason = null;
             string? calStatus = _cal?.Id == ch.Id ? CalStep(ch, cc, now)
                               : _calQueue.Contains(ch.Id) ? "Waiting to calibrate…" : null;
+
+            // Identify: 100% for 3 s, low for 2 s, 100% for 3 s, then back to normal.
+            if (calStatus == null && _identify.TryGetValue(ch.Id, out var idStart))
+            {
+                double t = (now - idStart).TotalSeconds;
+                if (t >= 2.2 && t < 3.2 || t >= 4.2 && t < 5.2) WatchOthers(ch.Id, high: t < 3.2);
+                if (safety || t >= 8.5) { _identify.Remove(ch.Id); rt.Output = -1; ConcludeIdentify(ch.Id); }
+                else
+                {
+                    try { ch.SetDuty(t < 3 || t >= 5 ? 100 : Math.Max(min, 20)); } catch { }
+                    calStatus = t < 3 ? "Identifying: this fan is speeding up to full…"
+                              : t < 5 ? "Identifying: now slowing down…"
+                              : "Identifying: and back up to full…";
+                }
+            }
 
             if (calStatus != null)
             {
@@ -662,14 +770,16 @@ public sealed class FanManager : BackgroundService
                         _learn.Observe(Learner.Key(ch.Id, sid), sid, ltemp, ld, level, now, dt);
 
             chDtos.Add(new ChannelDto(
-                ch.Id, Name(ch), (ch.Controllable ? cc.Mode : FanMode.System).ToString(), ch.Controllable, ch.IsPump, ch.IsGpu,
+                ch.Id, Name(ch), (ch.Controllable ? cc.Mode : FanMode.System).ToString(), ch.Controllable, ch.IsPump, ch.IsGpu, cc.Hidden,
                 ch.DutyPercent, ch.Rpm, cc.ManualPercent,
                 cc.SourceSensorIds ?? (cc.SourceSensorId != null ? new List<string> { cc.SourceSensorId } : new List<string>()),
                 src, srcs, min, overrideReason,
                 cc.Calibration, calStatus,
                 src == null ? 0 : _learn.Progress(Learner.Key(ch.Id, src)),
                 src != null && _learn.Effect(Learner.Key(ch.Id, src)) is double ef ? Math.Round(ef * 10, 1) : null,
-                cc.Mode == FanMode.Auto && rt.LearnActive));
+                cc.Mode == FanMode.Auto && rt.LearnActive,
+                _sameAs.TryGetValue(ch.Id, out var dup) && AllChannels().FirstOrDefault(x => x.Id == dup) is { } dupCh ? Name(dupCh) : null,
+                FanType(ch, cc.Calibration)));
         }
 
         // --- snapshot + history ---
@@ -819,41 +929,100 @@ public sealed class FanManager : BackgroundService
     {
         var job = _cal!;
         float floor = ch.IsPump ? Math.Max(cc.MinPercent ?? 50, 30) : 0;
-        double settle = job.Phase == CalPhase.Max ? MaxSettleSec : StepSettleSec;
-
         ch.SetDuty(job.Duty);
-        if ((now - job.StepStart).TotalSeconds < settle)
-            return $"Calibrating: {job.Duty:0}% → {ch.Rpm?.ToString() ?? "–"} RPM";
 
-        int? rpm = ch.Rpm;
-        job.Result.Points.Add(new RpmPoint { Percent = job.Duty, Rpm = rpm });
-        job.StepStart = now;
+        int rpm = ch.Rpm ?? 0;
+        job.Samples.Add((now, rpm));
+        job.Samples.RemoveAll(x => (now - x.T).TotalSeconds > 4);
+        double elapsed = (now - job.StepStart).TotalSeconds;
+
+        // Settled = RPM stable over the last ~1.5 s (within 3% or 30 RPM), after a minimum wait.
+        var old = job.Samples.FirstOrDefault(x => (now - x.T).TotalSeconds >= 1.5);
+        bool stable = old != default && Math.Abs(rpm - old.Rpm) <= Math.Max(30, old.Rpm * 0.03);
+        double limit = job.Phase switch
+        {
+            CalPhase.Max => MaxSettleTopSec,
+            CalPhase.Restart => SpinUpSec,
+            CalPhase.Stopped => 15,
+            _ => MaxSettleSec,
+        };
+        bool settled = job.Phase == CalPhase.Stopped
+            ? false
+            : elapsed >= MinSettleSec && (stable || elapsed >= limit);
+        if (job.Phase == CalPhase.Restart) settled = rpm > 0 || elapsed >= SpinUpSec;
+
+        string Status(string step, int pct) => $"Calibrating ({pct}%): {step} · {job.Duty:0}% → {(ch.Rpm?.ToString() ?? "–")} RPM";
 
         switch (job.Phase)
         {
             case CalPhase.Max:
-                if (rpm is null or 0) return FinishCal(ch, cc, "no RPM signal at 100%, so it can't be calibrated (no tach wire, or nothing plugged in).");
+                if (!settled) return Status("measuring top speed", 5);
+                if (rpm == 0) return FinishCal(ch, cc, "no RPM signal at 100%, so it can't be calibrated (no speed wire, or nothing plugged in).");
                 job.Result.MaxRpm = rpm;
-                job.Phase = CalPhase.Down; job.Duty = 90;
-                break;
+                job.Result.Points.Add(new RpmPoint { Percent = 100, Rpm = rpm });
+                Next(job, CalPhase.Curve, 90, now);
+                return Status("measuring the speed curve", 10);
 
-            case CalPhase.Down:
+            case CalPhase.Curve:
+                if (!settled) return Status("measuring the speed curve", 10 + (int)((100 - job.Duty) * 0.5));
+                job.Result.Points.Add(new RpmPoint { Percent = job.Duty, Rpm = rpm });
                 if (rpm == 0 && !ch.IsPump)
                 {
-                    job.Result.StopsAtPercent = job.Duty;
-                    job.Phase = CalPhase.Up; job.Duty = Math.Min(100, job.Duty + 2);
+                    // stopped somewhere between here and the last speed it was turning at: get it turning
+                    // again, then narrow it down from above
+                    Next(job, CalPhase.Prime, Math.Min(100, job.LastRunning + 10), now);
+                    return Status("finding exactly where it stops", 65);
                 }
-                else if (job.Duty <= floor) return FinishCal(ch, cc, null);
-                else job.Duty = Math.Max(floor, job.Duty - 10);
-                break;
+                job.LastRunning = job.Duty;
+                if (job.Duty <= floor)
+                {
+                    job.Result.MinRpm = rpm;
+                    return FinishCal(ch, cc, null);
+                }
+                Next(job, CalPhase.Curve, Math.Max(floor, job.Duty - 10), now);
+                return Status("measuring the speed curve", 10 + (int)((100 - job.Duty) * 0.5));
 
-            case CalPhase.Up:
+            case CalPhase.Prime:
+                if (!(rpm > 0 && settled) && elapsed < MaxSettleSec) return Status("finding exactly where it stops", 67);
+                Next(job, CalPhase.Fine, Math.Max(0, job.LastRunning - 2), now);
+                return Status("finding exactly where it stops", 70);
+
+            case CalPhase.Fine:
+                if (!settled) return Status("finding exactly where it stops", 70);
+                if (rpm > 0)
+                {
+                    job.LastRunning = job.Duty;
+                    if (job.Duty <= 0) { job.Result.MinRpm = rpm; return FinishCal(ch, cc, null); }
+                    Next(job, CalPhase.Fine, Math.Max(0, job.Duty - 2), now);
+                    return Status("finding exactly where it stops", 72);
+                }
+                job.Result.LowestRunningPercent = job.LastRunning;
+                job.Result.StopsAtPercent = job.Duty;
+                Next(job, CalPhase.Stopped, job.Duty, now);
+                return Status("waiting for it to stop completely", 80);
+
+            case CalPhase.Stopped:
+                if (rpm == 0) job.ZeroSince ??= now; else job.ZeroSince = null;
+                if (job.ZeroSince is DateTime z && (now - z).TotalSeconds >= 3 || elapsed >= 15)
+                {
+                    Next(job, CalPhase.Restart, Math.Min(100, job.Duty + 2), now);
+                    return Status("finding the lowest speed that restarts it", 85);
+                }
+                return Status("waiting for it to stop completely", 82);
+
+            case CalPhase.Restart:
+                if (!settled) return Status("finding the lowest speed that restarts it", 88);
                 if (rpm > 0) { job.Result.StartsAtPercent = job.Duty; return FinishCal(ch, cc, null); }
                 if (job.Duty >= 100) return FinishCal(ch, cc, "it never restarted. Check the fan.");
-                job.Duty = Math.Min(100, job.Duty + 2);
-                break;
+                Next(job, CalPhase.Restart, Math.Min(100, job.Duty + 2), now);
+                return Status("finding the lowest speed that restarts it", 90);
         }
-        return $"Calibrating: {job.Duty:0}% …";
+        return Status("…", 50);
+    }
+
+    static void Next(CalJob job, CalPhase phase, float duty, DateTime now)
+    {
+        job.Phase = phase; job.Duty = duty; job.StepStart = now; job.Samples.Clear(); job.ZeroSince = null;
     }
 
     string FinishCal(IFanChannel ch, ChannelConfig cc, string? failure)
@@ -865,13 +1034,18 @@ public sealed class FanManager : BackgroundService
         if (failure != null) { _calMessage = $"{name}: {failure}"; return "Calibration failed"; }
 
         r.When = DateTime.Now;
+        // Does the speed setting actually change anything? (A 3-pin fan on a header set to PWM mode won't.)
+        var lowest = r.Points.Where(p => p.Rpm > 0).OrderBy(p => p.Percent).FirstOrDefault();
+        if (r.MaxRpm is int max && lowest != null && lowest.Percent <= 40 && lowest.Rpm >= max * 0.9)
+            r.Warning = "The speed barely changes with the setting. If it's a 3-pin fan, set this header to DC (voltage) mode in the BIOS.";
+
         cc.Calibration = r;
         if (r.StartsAtPercent is float start)
-            cc.MinPercent = Math.Min(100, start + 5);   // a little margin so it never stalls
+            cc.MinPercent = Math.Min(100, Math.Max(start, r.LowestRunningPercent ?? 0) + 5);   // margin so it never stalls
         else if (!ch.IsPump && r.StopsAtPercent == null)
             cc.MinPercent = 0;                          // still spinning at 0%: it has its own minimum speed
         ConfigStore.Save(_cfg);
-        _calMessage = null;
+        _calMessage = r.Warning != null ? $"{name}: {r.Warning}" : null;
         return "Calibrated";
     }
 

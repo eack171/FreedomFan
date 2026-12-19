@@ -125,6 +125,7 @@ api.MapPost("/settings/patch", async (HttpContext ctx, FanManager m) =>
 });
 api.MapPut("/channel", (FanManager m, ChannelPatch p) => m.PatchChannel(p) ? Results.NoContent() : Results.NotFound());
 api.MapPost("/calibrate", (FanManager m, string? id) => Results.Ok(new { queued = m.StartCalibration(string.IsNullOrEmpty(id) ? null : id) }));
+api.MapPost("/identify", (FanManager m, string id) => m.Identify(id) ? Results.NoContent() : Results.NotFound());
 api.MapPost("/calibrate/cancel", (FanManager m) => { m.CancelCalibration(); return Results.NoContent(); });
 api.MapGet("/diagnostics", (FanManager m) => Results.Text(m.Diagnostics()));
 api.MapPut("/sensor", (FanManager m, SensorRename r) => { m.RenameSensor(r.Id, r.Name); return Results.NoContent(); });

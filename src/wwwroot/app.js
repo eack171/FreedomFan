@@ -140,11 +140,12 @@ function render(s) {
     `<div class="readout"><b>${x.value.toFixed(1)}°</b><span>${esc(x.name)}</span></div>`).join("");
 
   s.channels.forEach(renderFan);
-  const unused = s.channels.filter(isUnused);
-  s.channels.forEach(c => { const k = cards.get(c.id); if (k) k.el.hidden = !showUnused && unused.includes(c); });
+  // Tucked away: fans you hid, plus empty headers (never seen spinning). Hiding doesn't change control.
+  const tucked = s.channels.filter(c => c.hidden || isUnused(c));
+  s.channels.forEach(c => { const k = cards.get(c.id); if (k) { k.el.hidden = !showUnused && tucked.includes(c); k.el.classList.toggle("tucked", tucked.includes(c)); } });
   const tb = $("#toggleUnused");
-  tb.hidden = unused.length === 0;
-  tb.textContent = showUnused ? "Hide empty headers" : `Show ${unused.length} empty header${unused.length === 1 ? "" : "s"}`;
+  tb.hidden = tucked.length === 0;
+  tb.textContent = showUnused ? "Hide them again" : `Show ${tucked.length} hidden fan${tucked.length === 1 ? "" : "s"}`;
   for (const id of [...cards.keys()]) if (!s.channels.some(c => c.id === id)) { cards.get(id).el.remove(); cards.delete(id); }
 
   renderLearning(s);
@@ -161,7 +162,7 @@ const fmtT = (v) => v == null ? "–" : v.toFixed(0) + "°";
 function renderLearning(s) {
   $("#learnOff").hidden = s.learningEnabled;
   $("#loadNow").textContent = s.cpuLoad != null ? `CPU right now: ${s.cpuLoad.toFixed(0)}% (${s.loadLevel})` : "";
-  const rows = s.channels.filter(c => c.controllable && !cards.get(c.id)?.el.hidden).map(c => {
+  const rows = s.channels.filter(c => c.controllable && !c.hidden && !cards.get(c.id)?.el.hidden).map(c => {
     const follows = (c.effectiveSources || []).map(id => (s.sensors.find(x => x.id === id) || {}).name || id).join(" + ") || "–";
     const eff = c.learnEffectPer10 == null ? "–"
       : c.learnEffectPer10 < 0.1 ? "barely affects it"
@@ -221,11 +222,36 @@ function renderFan(c) {
   $(".learnBadge", el).textContent = c.mode !== "Auto" ? "" : c.learnActive ? "Auto: running on what it learned"
     : state.learningEnabled ? `Auto: learning ${c.learnProgress}% (using the setpoint curve meanwhile)` : "Auto: setpoint curve";
   $(".calBtn", el).disabled = !c.controllable || !!c.calibrationStatus;
+  $(".idBtn", el).disabled = !c.controllable || !!c.calibrationStatus;
+  $(".hideBtn", el).textContent = c.hidden ? "Unhide" : "Hide";
+  $(".hideBtn", el).title = c.hidden ? "Show this fan in the list again" : "Hide this fan from the list (doesn't change how it's controlled)";
   const cal = c.calibration;
   $(".calInfo", el).textContent = !cal ? "Not calibrated"
     : [cal.maxRpm ? `Max ${cal.maxRpm} RPM` : null,
-       cal.startsAtPercent != null ? `starts at ${Math.round(cal.startsAtPercent)}%`
-         : cal.stopsAtPercent == null && !c.isPump ? "never stops" : null].filter(Boolean).join(" · ");
+       cal.stopsAtPercent != null ? `stops at ${Math.round(cal.stopsAtPercent)}%` : null,
+       cal.startsAtPercent != null ? `restarts at ${Math.round(cal.startsAtPercent)}%`
+         : cal.stopsAtPercent == null && !c.isPump ? (cal.minRpm ? `never stops (${cal.minRpm} RPM at lowest)` : "never stops") : null].filter(Boolean).join(" · ");
+  $(".calWarn", el).textContent = cal?.warning || "";
+  $(".fanType", el).textContent = c.fanType || "";
+  $(".sameAs", el).hidden = !c.sameAs || c.hidden;
+  if (c.sameAs) $(".sameAsText", el).textContent = /pump/i.test(c.sameAs) && !c.isPump
+    ? `This header seems to read the ${c.sameAs}'s speed (probably its speed wire), not a separate fan.`
+    : `This looks like the same fan as “${c.sameAs}”: its speed followed that fan during Identify.`;
+  const curve = $(".calCurve", el);
+  const sig = cal ? JSON.stringify(cal.points) : "";
+  if (curve.dataset.sig !== sig) { curve.dataset.sig = sig; curve.innerHTML = cal ? curveSvg(cal) : ""; }
+}
+
+/** Small speed-curve graph from calibration: RPM against speed setting. */
+function curveSvg(cal) {
+  const pts = (cal.points || []).filter(p => p.rpm != null).sort((a, b) => a.percent - b.percent);
+  if (pts.length < 2 || !cal.maxRpm) return "";
+  const W = 240, H = 46, X = (p) => 4 + p / 100 * (W - 8), Y = (r) => H - 4 - r / cal.maxRpm * (H - 10);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${X(p.percent).toFixed(1)},${Y(p.rpm).toFixed(1)}`).join(" ");
+  const stop = cal.stopsAtPercent != null ? `<line x1="${X(cal.stopsAtPercent)}" x2="${X(cal.stopsAtPercent)}" y1="4" y2="${H - 4}" stroke="var(--bad)" stroke-dasharray="2 2"/>` : "";
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><title>RPM at each speed setting</title>
+    <path d="${line} L${X(pts[pts.length - 1].percent)},${H - 4} L${X(pts[0].percent)},${H - 4} Z" fill="var(--accent)" opacity=".15"/>
+    <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="1.6"/>${stop}</svg>`;
 }
 
 function createCard(c) {
@@ -241,7 +267,16 @@ function createCard(c) {
     <div class="note sysNote"></div>
     <div class="row"><label>Minimum</label><input type="number" class="min" min="0" max="100" step="1" style="width:70px"><span class="note">%</span></div>
     <div class="calStatus"></div>
-    <div class="fan-foot"><span class="calInfo"></span><button class="ghost small calBtn">Calibrate</button></div>
+    <div class="sameAs" hidden><span class="sameAsText"></span> <button class="linkish hideDup">Hide this one</button></div>
+    <div class="fanType note"></div>
+    <div class="calCurve"></div>
+    <div class="calWarn"></div>
+    <div class="fan-foot"><span class="calInfo"></span></div>
+    <div class="fan-actions">
+      <button class="ghost small idBtn" title="Spin this fan up, down and up again so you can see which one it is">Identify</button>
+      <button class="ghost small calBtn">Calibrate</button>
+      <button class="ghost small hideBtn">Hide</button>
+    </div>
     <div class="badge"></div>`;
   $("#fans").appendChild(el);
   const card = { el, editingName: false };
@@ -282,6 +317,12 @@ function createCard(c) {
 
   $(".min", el).onchange = (e) => patch({ id: c.id, minPercent: +e.target.value });
   $(".calBtn", el).onclick = () => send("POST", "/api/calibrate?id=" + encodeURIComponent(c.id)).catch(console.error);
+  $(".idBtn", el).onclick = () => send("POST", "/api/identify?id=" + encodeURIComponent(c.id)).catch(console.error);
+  $(".hideDup", el).onclick = () => patch({ id: c.id, hidden: true });
+  $(".hideBtn", el).onclick = () => {
+    const cur = state.channels.find(x => x.id === c.id);
+    patch({ id: c.id, hidden: !cur.hidden });
+  };
 
   const name = $(".fan-name", el);
   $(".renameBtn", el).onclick = () => name.onclick();
