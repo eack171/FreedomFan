@@ -69,3 +69,29 @@ fieldset label.check { justify-content: flex-start; }
 .fan-foot .calInfo { flex: 1; }
 button.small { padding: 3px 9px; font-size: 12px; }
 .brand { display: flex; align-items: center; gap: 8px; }
+
+/* ---- American flag top bar ---- */
+header {
+  height: 78px; padding: 0 16px 0 0; gap: 10px; border-bottom: 0;
+  background: repeating-linear-gradient(to bottom, #B22234 0 6px, #ffffff 6px 12px);
+  box-shadow: 0 2px 0 #0b0d12, 0 4px 14px rgba(0,0,0,.45);
+}
+.canton {
+  align-self: flex-start; height: 42px; width: min(46%, 520px);
+  display: flex; align-items: center; gap: 12px; padding: 0 14px;
+  background-color: #3C3B6E;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='36' height='22' viewBox='0 0 36 22'><path fill='%23ffffff' d='M6 0.6 L7.4 4.4 L11.4 4.5 L8.2 6.9 L9.4 10.8 L6 8.5 L2.6 10.8 L3.8 6.9 L0.6 4.5 L4.6 4.4 Z' transform='translate(3 0) scale(.82)'/><path fill='%23ffffff' d='M6 0.6 L7.4 4.4 L11.4 4.5 L8.2 6.9 L9.4 10.8 L6 8.5 L2.6 10.8 L3.8 6.9 L0.6 4.5 L4.6 4.4 Z' transform='translate(21 11) scale(.82)'/></svg>");
+  background-size: 36px 22px; background-position: 6px 2px;
+}
+.canton .brand {
+  color: #fff; font-size: 18px; font-weight: 800; letter-spacing: .4px;
+  background: #3C3B6E; padding: 3px 10px 3px 4px; border-radius: 7px;
+  text-shadow: 0 1px 2px rgba(0,0,0,.5);
+}
+.canton .pill { background: #3C3B6E; border: 1px solid rgba(255,255,255,.55); }
+.canton .pill.ok { color: #7dffa8; } .canton .pill.bad { color: #ffb0b0; }
+header button.ghost {
+  background: #3C3B6E; color: #fff; border: 1.5px solid #fff; font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0,0,0,.35);
+}
+header button.ghost:hover { background: #4b4a88; }

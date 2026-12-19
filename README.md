@@ -1,4 +1,4 @@
-# FanPilot: milestone 1
+# Freedom Fan: milestone 1
 
 A lightweight fan controller for Windows: motherboard fan headers + NZXT Kraken (pump and radiator fans),
 with its own control-panel window. Everything stays on your PC: the panel talks to the fan service
@@ -15,21 +15,21 @@ over 127.0.0.1, which nothing outside your computer can reach.
 Auto currently uses a smooth curve with hysteresis. The learning controller, calibration, Kraken screen
 (pictures) and tray icon come in the next milestones.
 
-## Get FanPilot.exe
-1. Double-click **Build FanPilot.exe.bat**. If the .NET 8 SDK isn't installed, it opens the download
+## Get FreedomFan.exe
+1. Double-click **Build FreedomFan.exe.bat**. If the .NET 8 SDK isn't installed, it opens the download
    page; install "SDK x64" once and run the .bat again. (Only needed to build. The exe itself runs on
    any Windows 10/11 x64 PC with nothing else installed.)
-2. You get **dist\FanPilot.exe**, one file with the dashboard built in.
+2. You get **dist\FreedomFan.exe**, one file with the dashboard built in.
 
 Alternative: push this folder to a GitHub repo and GitHub builds the exe for you
 (Actions tab -> latest run -> Artifacts).
 
 ## First test run
 1. **Fully close NZXT CAM**, including its tray icon. CAM locks the Kraken.
-2. Double-click **FanPilot.exe** and accept the admin prompt. The control panel opens in FanPilot's
-   own window (no browser). Closing the window stops FanPilot and hands the fans back to BIOS/Kraken.
+2. Double-click **FreedomFan.exe** and accept the admin prompt. The control panel opens in Freedom Fan's
+   own window (no browser). Closing the window stops Freedom Fan and hands the fans back to BIOS/Kraken.
 
-On first run **every fan starts in System mode**, so FanPilot only watches. Check that:
+On first run **every fan starts in System mode**, so Freedom Fan only watches. Check that:
 - your CPU, GPU and **Kraken · Liquid** temps show up
 - the **Devices** panel shows your Kraken with a USB id and firmware version
 - every motherboard fan header you use has a card with a sensible RPM
@@ -40,17 +40,17 @@ Do the same with **Radiator fans**, then the **pump**. Close the window: everyth
 ## Run it in the background, starting with Windows
 From an admin terminal next to the exe:
 ```
-FanPilot.exe --install
+FreedomFan.exe --install
 ```
-This copies the exe to `C:\Program Files\FanPilot`, installs it as a Windows service (restarted
+This copies the exe to `C:\Program Files\Freedom Fan`, installs it as a Windows service (restarted
 automatically if it ever crashes) and opens the control panel. After that, fans stay controlled with the
-window closed, and double-clicking FanPilot.exe just opens the control panel. Remove with `FanPilot.exe --uninstall`.
-Settings live in `C:\ProgramData\FanPilot\config.json`.
+window closed, and double-clicking FreedomFan.exe just opens the control panel. Remove with `FreedomFan.exe --uninstall`.
+Settings live in `C:\ProgramData\Freedom Fan\config.json`.
 
 ## How the Kraken is kept safe
-The Kraken only accepts liquid-temperature curves, so every speed FanPilot sends is a curve that's flat
+The Kraken only accepts liquid-temperature curves, so every speed Freedom Fan sends is a curve that's flat
 at the chosen speed but climbs to 100% in the last 7 °C before the liquid critical temp (default 55 °C).
-The cooler's own firmware enforces that, even if FanPilot crashes. "System" for the Kraken sends a
+The cooler's own firmware enforces that, even if Freedom Fan crashes. "System" for the Kraken sends a
 sensible built-in curve (pump 60% → 100%, fans 30% → 100% as liquid goes 30–45 °C).
 
 ## Untested parts (please report back)

@@ -7,7 +7,7 @@ using Microsoft.Web.WebView2.WinForms;
 namespace FanPilot;
 
 /// <summary>
-/// FanPilot's own app window. Shows the dashboard with Windows' built-in WebView2 engine,
+/// Freedom Fan's own app window. Shows the dashboard with Windows' built-in WebView2 engine,
 /// so there's no browser tab. Blocks until the window is closed.
 /// </summary>
 public static class DashboardWindow
@@ -24,7 +24,7 @@ public static class DashboardWindow
 
             var form = new Form
             {
-                Text = "FanPilot",
+                Text = "Freedom Fan",
                 Width = 1320,
                 Height = 920,
                 MinimumSize = new Size(720, 520),
@@ -41,7 +41,7 @@ public static class DashboardWindow
                 try
                 {
                     var dataDir = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FanPilot", "WebView2");
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FreedomFan", "WebView2");
                     var env = await CoreWebView2Environment.CreateAsync(null, dataDir);
                     await web.EnsureCoreWebView2Async(env);
 
@@ -66,9 +66,9 @@ public static class DashboardWindow
                 {
                     // WebView2 runtime missing or broken (rare on Windows 10/11): fall back to the browser.
                     MessageBox.Show(form,
-                        "FanPilot couldn't open its window (" + ex.Message + ").\n\nThe control panel will open in your browser instead. " +
+                        "Freedom Fan couldn't open its window (" + ex.Message + ").\n\nThe control panel will open in your browser instead. " +
                         "Installing Microsoft's \"WebView2 Runtime\" fixes this.",
-                        "FanPilot", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        "Freedom Fan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
                     form.Close();
                 }
@@ -82,5 +82,5 @@ public static class DashboardWindow
     }
 
     public static void Message(string text, bool error = false) =>
-        MessageBox.Show(text, "FanPilot", MessageBoxButtons.OK, error ? MessageBoxIcon.Error : MessageBoxIcon.Information);
+        MessageBox.Show(text, "Freedom Fan", MessageBoxButtons.OK, error ? MessageBoxIcon.Error : MessageBoxIcon.Information);
 }

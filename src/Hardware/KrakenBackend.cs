@@ -14,8 +14,8 @@ namespace FanPilot.Hardware;
 ///   set curve:       72 CH 00 00 + 40 duty bytes for liquid temps 20..59 °C   (CH: 01 pump, 02 fan)
 ///
 /// The Kraken only understands liquid-temperature curves, so a "fixed" duty is sent as a curve.
-/// FanPilot uses that on purpose: every curve it sends is flat at the requested duty but ramps to
-/// 100% near the emergency liquid temperature (liquid Max + margin). If FanPilot crashes or is killed, the cooler's own
+/// Freedom Fan uses that on purpose: every curve it sends is flat at the requested duty but ramps to
+/// 100% near the emergency liquid temperature (liquid Max + margin). If Freedom Fan crashes or is killed, the cooler's own
 /// firmware still enforces that safety ramp.
 ///
 /// IMPORTANT: NZXT CAM must be closed. CAM holds the device and blocks other software.
@@ -117,7 +117,7 @@ public sealed class KrakenBackend : IHardwareBackend
         var nzxt = NzxtProcesses();
         Error = "Found the Kraken but it didn't answer. " +
                 (nzxt.Count > 0 ? $"NZXT software is still running ({string.Join(", ", nzxt)}): quit it from the tray or Task Manager. " : "") +
-                "FanPilot keeps retrying every 10 s. Details: " + string.Join(" | ", tried);
+                "Freedom Fan keeps retrying every 10 s. Details: " + string.Join(" | ", tried);
         _log.LogWarning("Kraken connect failed: {Err}", Error);
         return false;
     }

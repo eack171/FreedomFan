@@ -1,6 +1,6 @@
-# Every push to main builds FanPilot.exe on Windows and publishes it as the
+# Every push to main builds FreedomFan.exe on Windows and publishes it as the
 # "latest" release: https://github.com/eacker171-sketch/FanPilot/releases/latest
-name: Build FanPilot.exe
+name: Build FreedomFan.exe
 on:
   push:
     branches: [main]
@@ -18,13 +18,13 @@ jobs:
       - run: dotnet publish src/FanPilot.csproj -c Release -o dist
       - uses: actions/upload-artifact@v4
         with:
-          name: FanPilot
-          path: dist/FanPilot.exe
+          name: FreedomFan
+          path: dist/FreedomFan.exe
       - name: Publish release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="build-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" dist/FanPilot.exe --title "FanPilot ${tag}" --latest \
-            --notes "Automatic build of ${GITHUB_SHA::7}. Download FanPilot.exe below, double-click it and accept the admin prompt."
+          gh release create "$tag" dist/FreedomFan.exe --title "Freedom Fan ${tag}" --latest \
+            --notes "Automatic build of ${GITHUB_SHA::7}. Download FreedomFan.exe below, double-click it and accept the admin prompt."

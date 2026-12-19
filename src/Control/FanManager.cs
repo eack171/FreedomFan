@@ -132,7 +132,7 @@ public sealed class FanManager : BackgroundService
         lock (_lock)
         {
             var sb = new System.Text.StringBuilder();
-            sb.AppendLine($"FanPilot {typeof(FanManager).Assembly.GetName().Version} on {Environment.OSVersion}");
+            sb.AppendLine($"Freedom Fan {typeof(FanManager).Assembly.GetName().Version} on {Environment.OSVersion}");
             sb.AppendLine("NZXT processes: " + string.Join(", ", KrakenBackend.NzxtProcesses()));
             sb.AppendLine(KrakenBackend.HidReport());
             if (_kraken != null) sb.AppendLine($"Kraken: connected={_kraken.Connected} pid={_kraken.ProductId:X4} fw={_kraken.Firmware} error={_kraken.Error}");
@@ -299,7 +299,7 @@ public sealed class FanManager : BackgroundService
 
         if (_camRunning)
             alerts.Add("NZXT software is running (" + string.Join(", ", KrakenBackend.NzxtProcesses()) +
-                       "). Quit it from the tray or Task Manager so it doesn't fight FanPilot over the Kraken.");
+                       "). Quit it from the tray or Task Manager so it doesn't fight Freedom Fan over the Kraken.");
 
         bool safety = critical || pumpStalled;
         if (safety && (_cal != null || _calQueue.Count > 0))

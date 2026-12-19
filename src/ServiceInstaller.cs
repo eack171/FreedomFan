@@ -3,13 +3,13 @@ using System.ServiceProcess;
 
 namespace FanPilot;
 
-/// <summary>Self-install: FanPilot.exe --install / --uninstall (no PowerShell script needed).</summary>
+/// <summary>Self-install: FreedomFan.exe --install / --uninstall (no PowerShell script needed).</summary>
 public static class ServiceInstaller
 {
-    const string Name = "FanPilot";
+    const string Name = "FreedomFan";
     static readonly string InstallDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FanPilot");
-    static readonly string InstalledExe = Path.Combine(InstallDir, "FanPilot.exe");
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FreedomFan");
+    static readonly string InstalledExe = Path.Combine(InstallDir, "FreedomFan.exe");
 
     public static int Run(string[] args)
     {
@@ -17,12 +17,13 @@ public static class ServiceInstaller
         {
             bool uninstall = args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase);
             StopIfRunning();
+            RemoveLegacyService();
 
             if (uninstall)
             {
                 Sc($"delete {Name}");
                 try { Directory.Delete(InstallDir, recursive: true); } catch { }
-                DashboardWindow.Message($"FanPilot removed. Fans are back under BIOS / Kraken control.\n\nYour settings are kept in {ConfigStore.Dir}.");
+                DashboardWindow.Message($"Freedom Fan removed. Fans are back under BIOS / Kraken control.\n\nYour settings are kept in {ConfigStore.Dir}.");
                 return 0;
             }
 
@@ -34,15 +35,15 @@ public static class ServiceInstaller
 
             if (!ServiceExists())
             {
-                Sc($"create {Name} binPath= \"\\\"{InstalledExe}\\\"\" start= auto DisplayName= \"FanPilot fan control\"");
+                Sc($"create {Name} binPath= \"\\\"{InstalledExe}\\\"\" start= auto DisplayName= \"Freedom Fan\"");
                 Sc($"description {Name} \"Controls motherboard and NZXT Kraken fans. Dashboard: http://127.0.0.1:8737\"");
                 // Windows restarts it if it ever crashes.
                 Sc($"failure {Name} reset= 60 actions= restart/2000/restart/5000/restart/10000");
             }
             Sc($"start {Name}");
 
-            DashboardWindow.Message("FanPilot is installed and running in the background. It starts with Windows.\n\n" +
-                                    "Double-click FanPilot.exe any time to open the control panel.");
+            DashboardWindow.Message("Freedom Fan is installed and running in the background. It starts with Windows.\n\n" +
+                                    "Double-click FreedomFan.exe any time to open the control panel.");
             // Give the service a moment to start listening before opening the window.
             for (int i = 0; i < 40; i++)
             {
@@ -62,6 +63,23 @@ public static class ServiceInstaller
             DashboardWindow.Message("Install failed: " + ex.Message, error: true);
             return 1;
         }
+    }
+
+    /// <summary>Earlier test builds were called FanPilot; remove that service so two don't fight over the fans.</summary>
+    static void RemoveLegacyService()
+    {
+        if (!ServiceController.GetServices().Any(s => s.ServiceName == "FanPilot")) return;
+        try
+        {
+            using var old = new ServiceController("FanPilot");
+            if (old.Status != ServiceControllerStatus.Stopped)
+            {
+                old.Stop();
+                old.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(20));
+            }
+        }
+        catch { }
+        Sc("delete FanPilot");
     }
 
     static bool ServiceExists() => ServiceController.GetServices().Any(s => s.ServiceName == Name);

@@ -7,9 +7,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>FanPilot</RootNamespace>
-    <AssemblyName>FanPilot</AssemblyName>
+    <AssemblyName>FreedomFan</AssemblyName>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <!-- One self-contained FanPilot.exe: no .NET install needed on the PC that runs it. -->
+    <!-- One self-contained FreedomFan.exe: no .NET install needed on the PC that runs it. -->
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
@@ -17,7 +17,7 @@
     <DebugType>none</DebugType>
     <GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
     <Version>0.1.0</Version>
-    <Product>FanPilot</Product>
+    <Product>Freedom Fan</Product>
     <InvariantGlobalization>true</InvariantGlobalization>
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>

@@ -1,4 +1,4 @@
-// FanPilot dashboard. Live state over WebSocket; charts from /api/history.
+// Freedom Fan dashboard. Live state over WebSocket; charts from /api/history.
 "use strict";
 
 const COLORS = ["#4cc2ff", "#ff7a59", "#4ade80", "#c084fc", "#ffd166", "#f472b6", "#2dd4bf", "#a3e635", "#fb923c", "#93c5fd"];

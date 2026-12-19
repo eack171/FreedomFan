@@ -8,10 +8,10 @@ using FanPilot.Control;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting.WindowsServices;
 
-// FanPilot: the fan loop plus a local-only control panel (127.0.0.1 = this PC, never the internet).
-//   FanPilot.exe               run now; the control panel opens in FanPilot's own window
-//   FanPilot.exe --install     install as a Windows service that starts with Windows
-//   FanPilot.exe --uninstall   remove the service
+// Freedom Fan: the fan loop plus a local-only control panel (127.0.0.1 = this PC, never the internet).
+//   FreedomFan.exe               run now; the control panel opens in Freedom Fan's own window
+//   FreedomFan.exe --install     install as a Windows service that starts with Windows
+//   FreedomFan.exe --uninstall   remove the service
 
 const int Port = 8737;
 var url = $"http://127.0.0.1:{Port}";
@@ -42,11 +42,11 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     Args = args,
     ContentRootPath = AppContext.BaseDirectory,
 });
-builder.Host.UseWindowsService(o => o.ServiceName = "FanPilot");
+builder.Host.UseWindowsService(o => o.ServiceName = "FreedomFan");
 builder.WebHost.UseUrls($"http://127.0.0.1:{Port}");
 // Only answer requests addressed to this machine by name (blocks DNS-rebinding tricks from web pages).
 builder.Configuration["AllowedHosts"] = "127.0.0.1;localhost";
-builder.Logging.AddEventLog(o => o.SourceName = "FanPilot");
+builder.Logging.AddEventLog(o => o.SourceName = "Freedom Fan");
 
 builder.Services.AddSingleton(ConfigStore.Load());
 builder.Services.AddSingleton<FanManager>();
@@ -124,12 +124,12 @@ if (WindowsServiceHelpers.IsWindowsService())
 else
 {
     // Double-clicked: run the fan loop in this process while the window is open.
-    // Closing the window stops FanPilot and hands every fan back to BIOS / Kraken control.
-    // (Install the service to keep FanPilot running with the window closed.)
+    // Closing the window stops Freedom Fan and hands every fan back to BIOS / Kraken control.
+    // (Install the service to keep Freedom Fan running with the window closed.)
     try { app.Start(); }
     catch (Exception ex)
     {
-        DashboardWindow.Message("FanPilot couldn't start: " + ex.Message, error: true);
+        DashboardWindow.Message("Freedom Fan couldn't start: " + ex.Message, error: true);
         return;
     }
     DashboardWindow.Run(url);

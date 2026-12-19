@@ -91,13 +91,25 @@ public sealed class AppConfig
 public static class ConfigStore
 {
     public static readonly string Dir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "FanPilot");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "FreedomFan");
     public static readonly string FilePath = Path.Combine(Dir, "config.json");
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static AppConfig Load()
     {
+        // Carry settings over from the earlier "FanPilot" test builds.
+        try
+        {
+            var legacy = Path.Combine(Path.GetDirectoryName(Dir)!, "FanPilot", "config.json");
+            if (!File.Exists(FilePath) && File.Exists(legacy))
+            {
+                Directory.CreateDirectory(Dir);
+                File.Copy(legacy, FilePath);
+            }
+        }
+        catch { }
+
         try
         {
             if (File.Exists(FilePath))
