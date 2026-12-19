@@ -279,6 +279,7 @@ public sealed class FanManager : BackgroundService
                     case "profile": _cfg.Profile = v.GetString() is "Quiet" or "Balanced" or "Cool" ? v.GetString()! : "Auto"; break;
                     case "profilehotkeys": _cfg.ProfileHotkeys = v.GetBoolean(); break;
                     case "notifyenabled": _cfg.NotifyEnabled = v.GetBoolean(); break;
+                    case "setupdone": _cfg.SetupDone = v.GetBoolean(); break;
                     case "headerreadouts":
                         _cfg.HeaderReadouts = v.ValueKind == JsonValueKind.Array
                             ? v.EnumerateArray().Select(x => x.GetString()).OfType<string>().Where(x => x.Length <= 200).Distinct().Take(12).ToList() : null;

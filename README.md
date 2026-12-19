@@ -131,6 +131,12 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   - **Kraken**: the Kraken screen controls. The tab is greyed out when no Kraken is connected or
     Kraken support is switched off.
   - **Health** (only when fan health tracking is on): see below.
+- **First-run setup guide** on a fresh install: shows the hardware it found, lets you name each fan (with
+  Identify) and mark empty headers, calibrates, picks Auto or BIOS control and a profile, and turns on
+  Start with Windows and update checks. Fans stay on BIOS control until you finish. Run it again any time
+  from Settings → General.
+- **Search settings**: type in the box at the top of Settings (e.g. "tray", "curve", "kraken") and click a
+  result to jump straight to it.
 - **Settings** has a menu down the side, one page at a time: General (Windows, profiles and tray icon), Cooling
   (setpoints, Auto mode, and an *Advanced* section for smoothness), Schedules, Fan health, Notifications, Appearance,
   Sensor names, Hardware (Kraken and GPU options, the Devices list) and Updates & backup.

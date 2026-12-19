@@ -376,3 +376,30 @@ dialog.link-dlg { width: min(440px, 92vw); }
 .readouts:hover .ro-edit { opacity: 1; }
 .ro-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .ro-row .ghost.small { padding: 2px 8px; }
+
+/* settings search */
+#setSearch { width: 220px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; font: inherit; }
+#setSearch:focus { outline: none; border-color: var(--accent); }
+.set-results { display: grid; gap: 4px; padding-top: 14px; }
+.sr-item { display: grid; gap: 2px; text-align: left; background: none; border: 1px solid transparent; border-radius: 8px; padding: 8px 10px; color: var(--text); cursor: pointer; box-shadow: none; }
+.sr-item:hover { background: var(--panel2); border-color: var(--line); }
+.sr-where { font-size: 11px; color: var(--accent); font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
+.sr-text { font-size: 13px; }
+.sr-flash { animation: srflash 1.6s ease-out; border-radius: 6px; }
+@keyframes srflash { 0%, 40% { background: color-mix(in srgb, var(--accent) 25%, transparent); } 100% { background: transparent; } }
+/* first-run setup */
+dialog.setup-dlg { width: min(720px, 94vw); padding: 0; }
+.setup-head { padding: 18px 22px 10px; border-bottom: 1px solid var(--line); }
+.setup-head h2 { margin: 0 0 10px; }
+.setup-steps { display: flex; gap: 6px; list-style: none; padding: 0; margin: 0; flex-wrap: wrap; }
+.setup-steps li { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.setup-steps li.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); font-weight: 700; }
+.setup-steps li.done { color: var(--text); }
+.setup-steps li.done::before { content: "✓ "; color: var(--ok); }
+.setup-body { padding: 16px 22px; min-height: 260px; max-height: 60vh; overflow: auto; }
+.setup-body h3 { font-size: 13px; margin: 16px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+.setup-body label.check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+.setup-foot { display: flex; align-items: center; gap: 8px; padding: 12px 22px; border-top: 1px solid var(--line); }
+.su-fans { display: grid; gap: 8px; }
+.su-fan { display: grid; grid-template-columns: 1fr 120px auto auto; gap: 10px; align-items: center; }
+.su-name { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }

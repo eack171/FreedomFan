@@ -178,6 +178,7 @@
   <dialog id="settings" class="settings-dlg">
     <form method="dialog" id="settingsForm">
       <div class="dlg-head"><h2>Settings</h2><span id="saveStatus" class="note"></span><div class="spacer"></div>
+        <input type="search" id="setSearch" placeholder="Search settings…" autocomplete="off">
         <button value="done" id="settingsDone">Done</button></div>
       <div class="set-body">
         <nav class="set-nav" id="setNav">
@@ -192,12 +193,17 @@
           <button type="button" data-set="updates">Updates &amp; backup</button>
         </nav>
         <div class="set-pages">
+      <div id="setResults" class="set-results" hidden></div>
 
       <section class="set-page" data-set="general">
       <fieldset>
         <legend>Windows</legend>
         <label class="check"><input type="checkbox" id="autoStart"> Start with Windows (keeps controlling fans with this window closed)</label>
         <label class="check"><input type="checkbox" name="minimizeToTray"> Closing the window keeps Freedom Fan in the tray</label>
+      </fieldset>
+      <fieldset>
+        <legend>Setup</legend>
+        <div class="btn-row"><button type="button" class="ghost small" id="rerunSetup">Run the setup guide again</button></div>
       </fieldset>
       <fieldset>
         <legend>Profiles</legend>
@@ -351,6 +357,54 @@
         </div>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="setupDlg" class="setup-dlg">
+    <div class="setup-head">
+      <h2>Set up Freedom Fan</h2>
+      <ol class="setup-steps" id="setupSteps">
+        <li data-s="0">Hardware</li><li data-s="1">Name fans</li><li data-s="2">Calibrate</li><li data-s="3">How to run</li><li data-s="4">Finish</li>
+      </ol>
+    </div>
+    <div class="setup-body">
+      <section class="setup-page" data-s="0">
+        <p>Welcome! This takes a few minutes. Until you finish, every fan stays on its normal BIOS control, so nothing changes yet.</p>
+        <h3>Found on this PC</h3>
+        <div id="suDevices" class="devices"></div>
+        <label class="check"><input type="checkbox" id="suNoKraken"> This PC doesn't have an NZXT Kraken</label>
+      </section>
+      <section class="setup-page" data-s="1" hidden>
+        <p>Give each fan a name you'll recognise. Press <b>Identify</b> to spin one up, down and up again so you can see which it is.
+          Tick <b>Nothing plugged in</b> for empty headers to hide them.</p>
+        <div id="suFans" class="su-fans"></div>
+      </section>
+      <section class="setup-page" data-s="2" hidden>
+        <p><b>Calibrate</b> measures each fan's top speed and the lowest speed it reliably runs at, so Freedom Fan never lets it stall.
+          It takes about a minute per fan and is loud for a bit; best while the PC is idle. You can skip this and do it later.</p>
+        <div class="btn-row"><button type="button" id="suCalStart">Calibrate all fans now</button><button type="button" class="ghost" id="suCalStop" hidden>Stop</button></div>
+        <p class="note" id="suCalStatus"></p>
+      </section>
+      <section class="setup-page" data-s="3" hidden>
+        <h3>Fan control</h3>
+        <label class="check"><input type="radio" name="suMode" value="Auto" checked> <span><b>Let Freedom Fan run them (Auto)</b>: quiet when idle, faster as things warm up, and it learns your PC over time. Recommended.</span></label>
+        <label class="check"><input type="radio" name="suMode" value="System"> <span><b>Keep the BIOS in charge for now</b>: switch fans to Auto one at a time later.</span></label>
+        <h3>Profile</h3>
+        <div class="seg" id="suProfile"><button type="button" data-p="Auto" class="on">Auto</button><button type="button" data-p="Quiet">Quiet</button><button type="button" data-p="Balanced">Balanced</button><button type="button" data-p="Cool">Cool</button></div>
+        <p class="note">Auto lets Auto do all the work; Quiet, Balanced and Cool are fixed. You can switch any time at the top of the window.</p>
+      </section>
+      <section class="setup-page" data-s="4" hidden>
+        <label class="check"><input type="checkbox" id="suAutoStart" checked> Start with Windows (keeps controlling fans with the window closed)</label>
+        <label class="check"><input type="checkbox" id="suUpdates" checked> Check for updates automatically</label>
+        <p class="note">Optional extras (schedules, fan health, notifications, themes) are in Settings whenever you want them.
+          You can run this setup again from Settings → General.</p>
+      </section>
+    </div>
+    <div class="setup-foot">
+      <button type="button" class="linkish" id="suSkip">Skip setup</button>
+      <div class="spacer"></div>
+      <button type="button" class="ghost" id="suBack">Back</button>
+      <button type="button" id="suNext">Next</button>
+    </div>
   </dialog>
 
   <dialog id="roDlg" class="link-dlg">

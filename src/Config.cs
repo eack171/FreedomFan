@@ -176,7 +176,7 @@ public sealed class Setpoint
 public sealed class AppConfig
 {
     /// <summary>Bumped when defaults change, so older config files can be brought up to date once.</summary>
-    public int ConfigVersion { get; set; } = 4;
+    public int ConfigVersion { get; set; } = 5;
 
     /// <summary>Written into backups only: a readable list of which sensor each fan follows.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -222,6 +222,8 @@ public sealed class AppConfig
     public string Profile { get; set; } = "Auto";
     /// <summary>Optional: Ctrl+Alt+0 / 1 / 2 / 3 switch to Auto / Quiet / Balanced / Cool from anywhere.</summary>
     public bool ProfileHotkeys { get; set; }
+    /// <summary>False on a fresh install: the control panel opens the first-run setup guide.</summary>
+    public bool SetupDone { get; set; }
     /// <summary>Temperatures shown at the top of the window, in order. Null = the usual CPU / GPU / liquid ones.</summary>
     public List<string>? HeaderReadouts { get; set; }
     /// <summary>Warnings you chose not to see again (safety warnings can't be muted).</summary>
@@ -302,13 +304,18 @@ public static class ConfigStore
                     cfg.ConfigVersion = 3;
                     try { Save(cfg); } catch { }
                 }
+                if (cfg.ConfigVersion < 5)
+                {
+                    // v5: first-run setup guide. Anyone upgrading has already set things up.
+                    cfg.SetupDone = true;
+                }
                 if (cfg.ConfigVersion < 4)
                 {
                     // v4: "Auto" profile added. The old "Balanced" meant "my normal setting", which is now "Auto".
                     if (cfg.Profile == "Balanced") cfg.Profile = "Auto";
                     cfg.ConfigVersion = 4;
-                    try { Save(cfg); } catch { }
                 }
+                if (cfg.ConfigVersion < 5) { cfg.ConfigVersion = 5; try { Save(cfg); } catch { } }
                 return cfg;
             }
         }

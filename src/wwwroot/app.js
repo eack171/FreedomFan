@@ -671,6 +671,7 @@ $("#openSettings").onclick = async () => {
   renderSchedules();
   $("#notifyOpts").classList.toggle("off", !pick(cfg, "notifyEnabled"));
   renderMuted();
+  searchIndex = null; $("#setSearch").value = ""; $("#setResults").hidden = true;
   let page = "general"; try { page = localStorage.getItem("ff.setPage") || "general"; } catch { }
   showSetPage(form.querySelector(`.set-page[data-set="${page}"]`) ? page : "general");
   dlg.showModal();
@@ -923,6 +924,139 @@ function saveReadouts() {
   send("POST", "/api/settings/patch", { headerReadouts: roOrder.filter(id => roOn.has(id)) }).catch(console.error);
 }
 $("#roReset").onclick = () => { send("POST", "/api/settings/patch", { headerReadouts: null }).catch(console.error); $("#roDlg").close(); };
+
+// ---------- settings search ----------
+let searchIndex = null;
+function buildSearchIndex() {
+  searchIndex = [];
+  form.querySelectorAll(".set-page").forEach(page => {
+    const pageName = $(`#setNav button[data-set="${page.dataset.set}"]`).textContent;
+    page.querySelectorAll("fieldset, details").forEach(fs => {
+      const legend = fs.querySelector(":scope > legend, :scope > summary")?.textContent.trim() || "";
+      fs.querySelectorAll(":scope > label, :scope > .sub-opts > label, :scope > p.note, :scope > .btn-row button, :scope > .row, :scope > .sp-row").forEach(el => {
+        const copy = el.cloneNode(true);
+        copy.querySelectorAll("select, option, input").forEach(x => x.remove());   // not the dropdown's choices
+        const text = copy.textContent.replace(/\s+/g, " ").trim();
+        if (text) searchIndex.push({ page: page.dataset.set, pageName, legend, text, el });
+      });
+      if (legend) searchIndex.push({ page: page.dataset.set, pageName, legend, text: legend, el: fs });
+    });
+  });
+}
+$("#setSearch").addEventListener("input", (e) => {
+  e.stopPropagation();
+  const q = e.target.value.trim().toLowerCase();
+  const res = $("#setResults");
+  if (!q) { res.hidden = true; showSetPage(localStorage.getItem("ff.setPage") || "general"); return; }
+  searchIndex ??= (buildSearchIndex(), searchIndex);
+  const words = q.split(/\s+/);
+  const hits = searchIndex.filter(h => words.every(w => (h.text + " " + h.legend + " " + h.pageName).toLowerCase().includes(w))).slice(0, 25);
+  form.querySelectorAll(".set-page").forEach(p => p.hidden = true);
+  $("#setNav").querySelectorAll("button").forEach(b => b.classList.remove("on"));
+  res.hidden = false;
+  res.innerHTML = hits.length ? hits.map((h, i) => `<button type="button" class="sr-item" data-i="${i}">
+      <span class="sr-where">${esc(h.pageName)}${h.legend && h.legend !== h.text ? " › " + esc(h.legend) : ""}</span>
+      <span class="sr-text">${esc(h.text.length > 140 ? h.text.slice(0, 140) + "…" : h.text)}</span></button>`).join("")
+    : `<p class="note">Nothing matches “${esc(e.target.value)}”.</p>`;
+  res.querySelectorAll(".sr-item").forEach(b => b.onclick = () => {
+    const h = hits[+b.dataset.i];
+    $("#setSearch").value = ""; res.hidden = true;
+    showSetPage(h.page);
+    h.el.closest("details")?.setAttribute("open", "");
+    h.el.scrollIntoView({ block: "center" });
+    h.el.classList.add("sr-flash"); setTimeout(() => h.el.classList.remove("sr-flash"), 1600);
+  });
+});
+$("#setSearch").addEventListener("change", (e) => e.stopPropagation());
+$("#setSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#setResults .sr-item")?.click(); } });
+$("#rerunSetup").onclick = () => { dlg.close(); openSetup(); };
+
+// ---------- first-run setup guide ----------
+let suStep = 0, suProfile = "Auto";
+const suDlg = $("#setupDlg");
+function openSetup() {
+  if (!state) { setTimeout(openSetup, 800); return; }
+  suStep = 0; suProfile = "Auto";
+  $("#suNoKraken").checked = false;
+  renderSetup();
+  suDlg.showModal();
+}
+function setupFans() { return (state?.channels || []).filter(c => c.controllable); }
+function renderSetup() {
+  suDlg.querySelectorAll(".setup-page").forEach(p => p.hidden = +p.dataset.s !== suStep);
+  $("#setupSteps").querySelectorAll("li").forEach(li => { li.classList.toggle("on", +li.dataset.s === suStep); li.classList.toggle("done", +li.dataset.s < suStep); });
+  $("#suBack").hidden = suStep === 0;
+  $("#suNext").textContent = suStep === 4 ? "Finish" : suStep === 2 ? (state?.calibrating ? "Next (keeps calibrating)" : "Next") : "Next";
+  if (suStep === 0) {
+    $("#suDevices").innerHTML = (state.devices || []).map(d => `<div class="device"><b>${esc(d.name)}</b> <span class="note">${esc(d.info || "")}</span></div>`).join("")
+      || `<p class="note">Still looking…</p>`;
+    const hasKraken = (state.devices || []).some(d => /kraken/i.test(d.name) && !/not detected/i.test(d.info || ""));
+    $("#suNoKraken").closest("label").hidden = hasKraken;
+  }
+  if (suStep === 1) {
+    const box = $("#suFans");
+    if (!box.dataset.built) {
+      box.dataset.built = "1";
+      box.innerHTML = setupFans().map(c => `<div class="su-fan" data-id="${esc(c.id)}">
+        <input type="text" class="su-name" maxlength="40" value="${esc(c.name)}">
+        <span class="note su-rpm"></span>
+        <button type="button" class="ghost small su-id">Identify</button>
+        ${c.isPump ? `<span class="note">pump</span>` : `<label class="check"><input type="checkbox" class="su-empty" ${c.hidden || isUnused(c) ? "checked" : ""}> Nothing plugged in</label>`}
+      </div>`).join("") || `<p class="note">No fans Freedom Fan can control were found.</p>`;
+      box.querySelectorAll(".su-fan").forEach(row => {
+        const id = row.dataset.id;
+        $(".su-id", row).onclick = () => send("POST", "/api/identify?id=" + encodeURIComponent(id)).catch(console.error);
+        $(".su-name", row).onchange = (e) => patch({ id, name: e.target.value });
+        const em = $(".su-empty", row);
+        if (em) em.onchange = () => patch({ id, hidden: em.checked });
+      });
+    }
+    for (const row of box.querySelectorAll(".su-fan")) {
+      const c = state.channels.find(x => x.id === row.dataset.id);
+      if (c) $(".su-rpm", row).textContent = c.calibrationStatus || (c.rpm != null ? `${c.rpm} RPM` : "");
+    }
+  }
+  if (suStep === 2) {
+    const busy = !!state.calibrating;
+    $("#suCalStart").hidden = busy; $("#suCalStop").hidden = !busy;
+    const now = state.channels.find(c => c.calibrationStatus);
+    const done = setupFans().filter(c => !c.hidden && c.calibration).length, total = setupFans().filter(c => !c.hidden).length;
+    $("#suCalStatus").textContent = busy ? `${now ? now.name + ": " + now.calibrationStatus : "Calibrating…"} (${done} of ${total} done)`
+      : done ? `${done} of ${total} fans calibrated.` : "";
+  }
+  if (suStep === 3) for (const b of $("#suProfile").children) b.classList.toggle("on", b.dataset.p === suProfile);
+}
+setInterval(() => { if (suDlg.open) renderSetup(); }, 1000);
+$("#suProfile").onclick = (e) => { const b = e.target.closest("button"); if (b) { suProfile = b.dataset.p; renderSetup(); } };
+$("#suCalStart").onclick = () => send("POST", "/api/calibrate").catch(console.error);
+$("#suCalStop").onclick = () => send("POST", "/api/calibrate/cancel").catch(console.error);
+$("#suBack").onclick = () => { suStep = Math.max(0, suStep - 1); renderSetup(); };
+$("#suNext").onclick = async () => {
+  if (suStep === 0 && $("#suNoKraken").checked) await send("POST", "/api/settings/patch", { krakenMode: "Off" }).catch(console.error);
+  if (suStep === 1)   // save the "Nothing plugged in" ticks (including the ones pre-ticked for headers that never spun)
+    for (const row of $("#suFans").querySelectorAll(".su-fan")) {
+      const em = $(".su-empty", row), c = state.channels.find(x => x.id === row.dataset.id);
+      if (em && c && em.checked !== !!c.hidden) await send("PUT", "/api/channel", { id: c.id, hidden: em.checked }).catch(console.error);
+    }
+  if (suStep < 4) { suStep++; renderSetup(); return; }
+  // finish
+  const mode = suDlg.querySelector('input[name="suMode"]:checked').value;
+  try {
+    if (mode === "Auto") {
+      for (const c of setupFans()) if (!c.hidden && c.mode !== "Auto") await send("PUT", "/api/channel", { id: c.id, mode: "Auto" });
+    }
+    await send("POST", "/api/settings/patch", { profile: suProfile, autoCheckUpdates: $("#suUpdates").checked, setupDone: true });
+    if ($("#suAutoStart").checked) await fetch("/api/autostart", { method: "PUT", headers: { "Content-Type": "application/json", [TOKEN_HEADER]: TOKEN }, body: JSON.stringify({ enabled: true }) });
+  } catch (e) { alert("Part of the setup couldn't be saved: " + e.message); }
+  $("#suFans").dataset.built = "";
+  suDlg.close();
+};
+$("#suSkip").onclick = async () => {
+  await send("POST", "/api/settings/patch", { setupDone: true }).catch(console.error);
+  $("#suFans").dataset.built = "";
+  suDlg.close();
+};
+suDlg.addEventListener("cancel", (e) => e.preventDefault());   // Esc doesn't silently skip it: use Skip setup
 
 // ---------- quick profiles ----------
 $("#profileSeg").onclick = async (e) => {
@@ -1211,7 +1345,10 @@ setInterval(pollUpdate, 1000);
 pollUpdate();
 send("POST", "/api/update/nudge").catch(() => {});   // check for a new version now that the window is open
 
-fetch("/api/config").then(r => r.json()).then(cfg => { const t = pick(cfg, "theme"); if (t) applyTheme(t); }).catch(() => { });
+fetch("/api/config").then(r => r.json()).then(cfg => {
+  const t = pick(cfg, "theme"); if (t) applyTheme(t);
+  if (pick(cfg, "setupDone") === false) setTimeout(openSetup, 1200);   // first run: wait for the first readings
+}).catch(() => { });
 showTab(currentTab);
 connect();
 refreshCharts();
