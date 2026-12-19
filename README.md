@@ -37,11 +37,8 @@ until you switch a fan to Auto or Manual.
 - **Identify**: spins one fan up, down and up again over about 8 seconds so you can see which one it is.
 - **Hide**: removes a fan card from the list without changing how that fan is controlled. Empty
   headers (nothing plugged in) are tucked away automatically. Use *Show N hidden fans* to see them again.
-- **Duplicate detection**: if a header is really reading the same fan as another (for example the
-  pump's speed wire plugged into a motherboard header, or a splitter), the card says so and offers to hide it.
-  Pump wires are found automatically. Other duplicates are found when you press **Identify**: any other
-  header whose speed follows that fan gets marked as a copy. Fans don't report their brand or model,
-  so the card describes the fan from its measured speed instead (for example "likely a 120 mm fan").
+- **Fan type**: fans don't report their brand or model, so after calibration the card describes the
+  fan from its measured speed instead (for example "likely a 120 mm fan").
 
 ### Learning Auto mode
 - Auto learns from normal use, separately for every fan:

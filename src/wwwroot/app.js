@@ -233,10 +233,6 @@ function renderFan(c) {
          : cal.stopsAtPercent == null && !c.isPump ? (cal.minRpm ? `never stops (${cal.minRpm} RPM at lowest)` : "never stops") : null].filter(Boolean).join(" · ");
   $(".calWarn", el).textContent = cal?.warning || "";
   $(".fanType", el).textContent = c.fanType || "";
-  $(".sameAs", el).hidden = !c.sameAs || c.hidden;
-  if (c.sameAs) $(".sameAsText", el).textContent = /pump/i.test(c.sameAs) && !c.isPump
-    ? `This header seems to read the ${c.sameAs}'s speed (probably its speed wire), not a separate fan.`
-    : `This looks like the same fan as “${c.sameAs}”: its speed followed that fan during Identify.`;
   const curve = $(".calCurve", el);
   const sig = cal ? JSON.stringify(cal.points) : "";
   if (curve.dataset.sig !== sig) { curve.dataset.sig = sig; curve.innerHTML = cal ? curveSvg(cal) : ""; }
@@ -267,7 +263,6 @@ function createCard(c) {
     <div class="note sysNote"></div>
     <div class="row"><label>Minimum</label><input type="number" class="min" min="0" max="100" step="1" style="width:70px"><span class="note">%</span></div>
     <div class="calStatus"></div>
-    <div class="sameAs" hidden><span class="sameAsText"></span> <button class="linkish hideDup">Hide this one</button></div>
     <div class="fanType note"></div>
     <div class="calCurve"></div>
     <div class="calWarn"></div>
@@ -318,7 +313,6 @@ function createCard(c) {
   $(".min", el).onchange = (e) => patch({ id: c.id, minPercent: +e.target.value });
   $(".calBtn", el).onclick = () => send("POST", "/api/calibrate?id=" + encodeURIComponent(c.id)).catch(console.error);
   $(".idBtn", el).onclick = () => send("POST", "/api/identify?id=" + encodeURIComponent(c.id)).catch(console.error);
-  $(".hideDup", el).onclick = () => patch({ id: c.id, hidden: true });
   $(".hideBtn", el).onclick = () => {
     const cur = state.channels.find(x => x.id === c.id);
     patch({ id: c.id, hidden: !cur.hidden });

@@ -679,7 +679,6 @@ public sealed class FanManager : BackgroundService
             rpmHist.Add(ch.Rpm ?? 0);
             if (rpmHist.Count > 120) rpmHist.RemoveAt(0);
         }
-        if (now.Second % 10 == 0) DetectPumpTach();
         if (safety && (_cal != null || _calQueue.Count > 0))
         {
             _calQueue.Clear(); _cal = null;
@@ -711,8 +710,7 @@ public sealed class FanManager : BackgroundService
             if (calStatus == null && _identify.TryGetValue(ch.Id, out var idStart))
             {
                 double idT = (now - idStart).TotalSeconds;
-                if (idT >= 2.2 && idT < 3.2 || idT >= 4.0 && idT < 5.0) WatchOthers(ch.Id, high: idT < 3.2);
-                if (safety || idT >= 8.5) { _identify.Remove(ch.Id); rt.Output = -1; ConcludeIdentify(ch.Id); }
+                if (safety || idT >= 8.5) { _identify.Remove(ch.Id); rt.Output = -1; }
                 else
                 {
                     try { ch.SetDuty(idT < 3 || idT >= 5 ? 100 : Math.Max(min, 20)); } catch { }
