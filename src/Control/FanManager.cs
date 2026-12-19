@@ -144,6 +144,19 @@ public sealed class FanManager : BackgroundService
         }
     }
 
+    /// <summary>Restore a settings backup: general settings, setpoints, and per-fan names/modes/calibration.</summary>
+    public void ImportConfig(AppConfig incoming)
+    {
+        UpdateSettings(incoming);
+        lock (_lock)
+        {
+            foreach (var (id, c) in incoming.Channels)
+                _cfg.Channels[id] = c;          // fans not present on this PC are kept but simply unused
+            foreach (var r in _rt.Values) { r.AutoTarget = -1; }
+            ConfigStore.Save(_cfg);
+        }
+    }
+
     public bool PatchChannel(ChannelPatch p)
     {
         lock (_lock)

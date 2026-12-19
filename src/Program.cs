@@ -107,6 +107,40 @@ api.MapPost("/update/apply", (Updater u) =>
     return Results.Accepted();
 });
 
+// Install a FreedomFan.exe the user picked (raw file bytes in the request body).
+api.MapPost("/update/upload", async (HttpContext ctx, Updater u) =>
+{
+    var limit = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+    if (limit != null) limit.MaxRequestBodySize = 300L * 1024 * 1024;
+    try
+    {
+        await using (var f = File.Create(Updater.IncomingPath))
+            await ctx.Request.Body.CopyToAsync(f);
+    }
+    catch (Exception ex) { return Results.Problem("Couldn't receive the file: " + ex.Message); }
+    _ = Task.Run(() => u.InstallUploadedAsync(() => app.StopAsync()));
+    return Results.Accepted();
+});
+
+// Settings backup / restore.
+api.MapGet("/config/export", (FanManager m) =>
+{
+    var json = JsonSerializer.SerializeToUtf8Bytes(m.GetConfig(), new JsonSerializerOptions { WriteIndented = true });
+    return Results.File(json, "application/json", $"FreedomFan-settings-{DateTime.Now:yyyy-MM-dd}.json");
+});
+api.MapPost("/config/import", async (HttpContext ctx, FanManager m) =>
+{
+    try
+    {
+        var cfg = await JsonSerializer.DeserializeAsync<AppConfig>(ctx.Request.Body,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } });
+        if (cfg == null) return Results.BadRequest("Empty file.");
+        m.ImportConfig(cfg);
+        return Results.NoContent();
+    }
+    catch (JsonException) { return Results.BadRequest("That isn't a Freedom Fan settings file."); }
+});
+
 // "Start with Windows": installs / enables the background service.
 api.MapGet("/autostart", () => Results.Ok(new { enabled = ServiceInstaller.IsAutoStart() }));
 api.MapPut("/autostart", (AutoStartRequest r) =>

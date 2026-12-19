@@ -300,6 +300,27 @@ $("#checkNow").onclick = async () => {
     showUpdate(await r.json());
   } catch (e) { $("#versionNote").textContent = "Couldn't check: " + e.message; }
 };
+$("#installFile").onclick = () => $("#exeFile").click();
+$("#exeFile").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  if (!confirm(`Install ${f.name} (${(f.size / 1048576).toFixed(0)} MB)? Freedom Fan restarts and keeps your settings.`)) return;
+  dlg.close("cancel");
+  applying = true;
+  $("#updateBar").hidden = false; $("#updateNow").hidden = true; $("#updateText").textContent = "Uploading…";
+  try {
+    const r = await fetch("/api/update/upload", { method: "POST", headers: { "X-FanPilot": "1", "Content-Type": "application/octet-stream" }, body: f });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
+  } catch (err) { $("#updateText").textContent = "Couldn't install: " + err.message; }
+};
+$("#backupCfg").onclick = () => { location.href = "/api/config/export"; };
+$("#restoreCfg").onclick = () => $("#cfgFile").click();
+$("#cfgFile").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f || !confirm(`Restore settings from ${f.name}? This replaces your current settings.`)) return;
+  const r = await fetch("/api/config/import", { method: "POST", headers: { "X-FanPilot": "1", "Content-Type": "application/json" }, body: await f.text() });
+  if (r.ok) { alert("Settings restored."); dlg.close("cancel"); } else alert("Couldn't restore: " + await r.text());
+};
 setInterval(pollUpdate, 3000);
 pollUpdate();
 

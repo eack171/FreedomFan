@@ -78,9 +78,20 @@
         <legend>General</legend>
         <label class="check"><input type="checkbox" id="autoStart"> Start with Windows (keeps controlling fans with this window closed)</label>
         <label>Update every (ms) <input type="number" name="pollMs" min="500" max="5000" step="100"></label>
-        <label class="check"><input type="checkbox" name="autoCheckUpdates"> Check for updates automatically</label>
-        <div class="row update-row"><span class="note" id="versionNote"></span><button type="button" class="ghost small" id="checkNow">Check now</button></div>
         <label class="check"><input type="checkbox" name="allowUnknownKraken"> Allow controlling an unrecognised Kraken (restart needed)</label>
+      </fieldset>
+      <fieldset>
+        <legend>Updates and backup</legend>
+        <div class="row update-row"><span class="note" id="versionNote"></span><button type="button" class="ghost small" id="checkNow">Check now</button></div>
+        <label class="check"><input type="checkbox" name="autoCheckUpdates"> Check for updates automatically</label>
+        <div class="btn-row">
+          <button type="button" class="ghost small" id="installFile">Install update from file…</button>
+          <button type="button" class="ghost small" id="backupCfg">Back up settings</button>
+          <button type="button" class="ghost small" id="restoreCfg">Restore settings…</button>
+        </div>
+        <p class="note">Updates keep your settings, fan names and calibration: they're stored separately from the app.</p>
+        <input type="file" id="exeFile" accept=".exe" hidden>
+        <input type="file" id="cfgFile" accept=".json,application/json" hidden>
       </fieldset>
       <p class="note about">Freedom Fan by Eack171</p>
       <div class="actions">

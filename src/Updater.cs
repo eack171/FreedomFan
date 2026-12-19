@@ -99,7 +99,7 @@ public sealed class Updater
         }
         var exe = Environment.ProcessPath!;
         var dir = Path.GetDirectoryName(exe)!;
-        var incoming = Path.Combine(dir, "FreedomFan.update.exe");
+        var incoming = IncomingPath;
         var old = Path.Combine(dir, "FreedomFan.old.exe");
         bool swapped = false;
         try
@@ -123,18 +123,13 @@ public sealed class Updater
 
             // 2) verify
             Status = "Checking download…";
-            await using (var f = File.OpenRead(incoming))
+            if (_sha256 != null)
             {
-                var head = new byte[2];
-                if (await f.ReadAsync(head) != 2 || head[0] != 'M' || head[1] != 'Z')
-                    throw new InvalidOperationException("the download isn't a Windows program.");
-                if (_sha256 != null)
-                {
-                    f.Position = 0;
-                    var hash = Convert.ToHexString(await SHA256.HashDataAsync(f)).ToLowerInvariant();
-                    if (hash != _sha256) throw new InvalidOperationException("the download is corrupted (checksum mismatch).");
-                }
+                await using var f = File.OpenRead(incoming);
+                var hash = Convert.ToHexString(await SHA256.HashDataAsync(f)).ToLowerInvariant();
+                if (hash != _sha256) throw new InvalidOperationException("the download is corrupted (checksum mismatch).");
             }
+            VerifyIsFreedomFan(incoming);
 
             // 3) swap files
             Status = "Installing…";
@@ -143,22 +138,9 @@ public sealed class Updater
             swapped = true;
             File.Move(incoming, exe);
 
-            // 4) restart
+            // 4) restart (settings live in ProgramData, so the new version picks them up as-is)
             Status = "Restarting…";
-            if (WindowsServiceHelpers.IsWindowsService())
-            {
-                // A detached helper restarts the service after we've had a moment to answer the request.
-                Process.Start(new ProcessStartInfo("cmd.exe",
-                    "/c ping -n 3 127.0.0.1 >nul & net stop FreedomFan & net start FreedomFan")
-                { CreateNoWindow = true, UseShellExecute = false });
-            }
-            else
-            {
-                await Task.Delay(400);
-                await stopHost();
-                Process.Start(new ProcessStartInfo(exe, $"--updated-from {Environment.ProcessId}") { UseShellExecute = true });
-                Environment.Exit(0);
-            }
+            await RestartAsync(exe, stopHost);
         }
         catch (Exception ex)
         {
@@ -168,6 +150,73 @@ public sealed class Updater
             }
             try { File.Delete(incoming); } catch { }
             lock (_lock) { Error = "Update failed: " + ex.Message; Status = null; Busy = false; }
+        }
+    }
+
+    /// <summary>
+    /// Install a FreedomFan.exe the user downloaded themselves (works even when the repo is private).
+    /// The file has already been saved to IncomingPath by the upload endpoint.
+    /// </summary>
+    public async Task InstallUploadedAsync(Func<Task> stopHost)
+    {
+        lock (_lock)
+        {
+            if (Busy) return;
+            Busy = true; Error = null;
+        }
+        var exe = Environment.ProcessPath!;
+        var old = Path.Combine(Path.GetDirectoryName(exe)!, "FreedomFan.old.exe");
+        bool swapped = false;
+        try
+        {
+            Status = "Checking file…";
+            VerifyIsFreedomFan(IncomingPath);
+            Status = "Installing…";
+            if (File.Exists(old)) File.Delete(old);
+            File.Move(exe, old);
+            swapped = true;
+            File.Move(IncomingPath, exe);
+            Status = "Restarting…";
+            await RestartAsync(exe, stopHost);
+        }
+        catch (Exception ex)
+        {
+            if (swapped && !File.Exists(exe) && File.Exists(old)) { try { File.Move(old, exe); } catch { } }
+            try { File.Delete(IncomingPath); } catch { }
+            lock (_lock) { Error = "Update failed: " + ex.Message; Status = null; Busy = false; }
+        }
+    }
+
+    public static string IncomingPath => Path.Combine(Path.GetDirectoryName(Environment.ProcessPath!)!, "FreedomFan.update.exe");
+
+    /// <summary>Refuses anything that isn't a Freedom Fan build.</summary>
+    static void VerifyIsFreedomFan(string path)
+    {
+        using (var f = File.OpenRead(path))
+        {
+            var head = new byte[2];
+            if (f.Read(head) != 2 || head[0] != 'M' || head[1] != 'Z')
+                throw new InvalidOperationException("that file isn't a Windows program.");
+        }
+        var info = FileVersionInfo.GetVersionInfo(path);
+        if (info.ProductName != "Freedom Fan" || info.CompanyName != "Eack171")
+            throw new InvalidOperationException("that file isn't a Freedom Fan build.");
+    }
+
+    static async Task RestartAsync(string exe, Func<Task> stopHost)
+    {
+        if (WindowsServiceHelpers.IsWindowsService())
+        {
+            Process.Start(new ProcessStartInfo("cmd.exe",
+                "/c ping -n 3 127.0.0.1 >nul & net stop FreedomFan & net start FreedomFan")
+            { CreateNoWindow = true, UseShellExecute = false });
+        }
+        else
+        {
+            await Task.Delay(400);
+            await stopHost();
+            Process.Start(new ProcessStartInfo(exe, $"--updated-from {Environment.ProcessId}") { UseShellExecute = true });
+            Environment.Exit(0);
         }
     }
 
