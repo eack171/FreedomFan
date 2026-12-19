@@ -37,6 +37,8 @@ public sealed class ChannelConfig
     public bool Hidden { get; set; }
     /// <summary>Optional custom Auto curve. When null, Auto uses the idle/max setpoints.</summary>
     public List<CurvePoint>? Curve { get; set; }
+    /// <summary>Learned: this fan stops by itself below about this speed (a zero-RPM / semi-passive fan), so 0 RPM there is normal.</summary>
+    public float? RestsBelowPercent { get; set; }
     /// <summary>Linked fans share a group name: changing one changes them all (each keeps its own minimum).</summary>
     public string? Group { get; set; }
     /// <summary>Result of the last Calibrate run, if any.</summary>
@@ -123,6 +125,8 @@ public sealed class ScreenConfig
     public bool Clock24h { get; set; }
     /// <summary>Upper limit for animation frames per second.</summary>
     public int MaxFps { get; set; } = 10;
+    /// <summary>Size of readout text on the screen, 60–200%.</summary>
+    public int TextScale { get; set; } = 100;
     /// <summary>Show the small labels (like "CPU") next to readouts.</summary>
     public bool ShowLabels { get; set; } = true;
     /// <summary>Your own text for the first / second label. Empty = the sensor's (or fan's) name.</summary>
@@ -218,6 +222,10 @@ public sealed class AppConfig
     public string Profile { get; set; } = "Auto";
     /// <summary>Optional: Ctrl+Alt+0 / 1 / 2 / 3 switch to Auto / Quiet / Balanced / Cool from anywhere.</summary>
     public bool ProfileHotkeys { get; set; }
+    /// <summary>Temperatures shown at the top of the window, in order. Null = the usual CPU / GPU / liquid ones.</summary>
+    public List<string>? HeaderReadouts { get; set; }
+    /// <summary>Warnings you chose not to see again (safety warnings can't be muted).</summary>
+    public List<string> MutedAlerts { get; set; } = new();
     /// <summary>Optional Windows notifications (shown by the tray icon).</summary>
     public bool NotifyEnabled { get; set; }
     public bool NotifyTemps { get; set; } = true;

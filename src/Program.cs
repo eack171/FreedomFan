@@ -172,7 +172,7 @@ api.MapGet("/screen", (FanManager m, ScreenController sc) =>
         overlaySensorId = c.OverlaySensorId, overlaySensorId2 = c.OverlaySensorId2,
         overlayKind = c.OverlayKind ?? (c.OverlaySensorId != null ? "Temp" : "None"), clock24h = c.Clock24h,
         maxFps = c.MaxFps,
-        showLabels = c.ShowLabels, label1 = c.Label1, label2 = c.Label2,
+        textScale = c.TextScale, showLabels = c.ShowLabels, label1 = c.Label1, label2 = c.Label2,
         overlayPosition = c.OverlayPosition, overlayBackground = c.OverlayBackground,
         imageFit = c.ImageFit, imageZoom = c.ImageZoom, imageOffsetX = c.ImageOffsetX, imageOffsetY = c.ImageOffsetY,
         autoLabel1 = sc.AutoLabel(0), autoLabel2 = sc.AutoLabel(1),

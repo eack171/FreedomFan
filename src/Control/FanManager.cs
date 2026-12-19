@@ -10,14 +10,15 @@ public sealed record ChannelDto(
     float? Duty, int? Rpm, float ManualPercent, List<string> SourceSensorIds, string? EffectiveSource, List<string> EffectiveSources,
     float MinPercent, string? Override, CalibrationResult? Calibration, string? CalibrationStatus,
     int LearnProgress, double? LearnEffectPer10, bool LearnActive, string? SameAs, string? FanType,
-    string? Group, List<CurvePoint>? Curve);
+    string? Group, List<CurvePoint>? Curve, float? RestsBelowPercent);
 public sealed record UsualDto(string SensorId, string Name, double?[] ByLevel);
 public sealed record DeviceDto(string Name, string? Info, string? Error);
 public sealed record StateDto(
     long Time, List<SensorDto> Sensors, List<ChannelDto> Channels,
-    List<string> Alerts, List<DeviceDto> Devices, bool SafetyActive, bool Calibrating,
+    List<AlertDto> Alerts, List<DeviceDto> Devices, bool SafetyActive, bool Calibrating,
     float? CpuLoad, string LoadLevel, List<UsualDto> Usual, bool LearningEnabled,
-    string? ActiveSchedule, bool HealthEnabled, string Profile, List<NoticeDto> Notices, long ResumeCount);
+    string? ActiveSchedule, bool HealthEnabled, string Profile, List<NoticeDto> Notices, long ResumeCount,
+    List<string>? HeaderReadouts, int MutedCount);
 
 public sealed class ChannelPatch
 {
@@ -36,6 +37,8 @@ public sealed class ChannelPatch
 }
 
 public sealed record NoticeDto(long Id, string Title, string Text);
+/// <summary>A warning: Key stays the same when only the numbers in it change, so it can be muted.</summary>
+public sealed record AlertDto(string Key, string Text, bool Muteable);
 
 /// <summary>
 /// The control loop. Each tick: read every sensor, decide each fan's duty, apply the safety layer, write.
@@ -66,7 +69,8 @@ public sealed class FanManager : BackgroundService
         public float AutoTarget = -1;      // hysteresis memory
         public float RaisedAtTemp;
         public DateTime? ZeroRpmSince;
-        public bool EverSpun, StopLogged;   // false = probably an empty header: no 0 RPM warning for it
+        public bool EverSpun, StopLogged;
+        public float? RestDuty;   // highest speed setting seen while it sat at 0 RPM (to learn zero-RPM fans)   // false = probably an empty header: no 0 RPM warning for it
         public float Integral;             // (kept for compatibility)
         public Dictionary<string, float> Integrals = new();   // learning Auto's correction, per sensor
         public string? RaisedBy;           // sensor that last pushed the speed up (for hysteresis)
@@ -275,6 +279,13 @@ public sealed class FanManager : BackgroundService
                     case "profile": _cfg.Profile = v.GetString() is "Quiet" or "Balanced" or "Cool" ? v.GetString()! : "Auto"; break;
                     case "profilehotkeys": _cfg.ProfileHotkeys = v.GetBoolean(); break;
                     case "notifyenabled": _cfg.NotifyEnabled = v.GetBoolean(); break;
+                    case "headerreadouts":
+                        _cfg.HeaderReadouts = v.ValueKind == JsonValueKind.Array
+                            ? v.EnumerateArray().Select(x => x.GetString()).OfType<string>().Where(x => x.Length <= 200).Distinct().Take(12).ToList() : null;
+                        break;
+                    case "mutedalerts":
+                        _cfg.MutedAlerts = v.EnumerateArray().Select(x => x.GetString()).OfType<string>().Where(x => x.Length <= 400).Distinct().Take(50).ToList();
+                        break;
                     case "notifytemps": _cfg.NotifyTemps = v.GetBoolean(); break;
                     case "notifyfanstops": _cfg.NotifyFanStops = v.GetBoolean(); break;
                     case "notifyhealth": _cfg.NotifyHealth = v.GetBoolean(); break;
@@ -458,6 +469,8 @@ public sealed class FanManager : BackgroundService
             _cfg.SchedulesEnabled = incoming.SchedulesEnabled;
             if (incoming.Schedules != null) _cfg.Schedules = Schedules.Parse(JsonSerializer.SerializeToElement(incoming.Schedules));
             _cfg.HealthEnabled = incoming.HealthEnabled;
+            _cfg.HeaderReadouts = incoming.HeaderReadouts?.Take(12).ToList();
+            _cfg.MutedAlerts = incoming.MutedAlerts?.Take(50).ToList() ?? new();
             // backups from before v4: "Balanced" meant "my normal setting", which is now "Auto"
             _cfg.Profile = incoming.ConfigVersion < 4 && incoming.Profile == "Balanced" ? "Auto"
                 : incoming.Profile is "Quiet" or "Balanced" or "Cool" ? incoming.Profile : "Auto";
@@ -511,6 +524,7 @@ public sealed class FanManager : BackgroundService
                 OverlayKind = c.OverlayKind is "None" or "Temp" or "TwoTemps" or "Clock" or "Fans" ? c.OverlayKind : "None",
                 Clock24h = c.Clock24h,
                 MaxFps = Math.Clamp(c.MaxFps, 1, 30),
+                TextScale = Math.Clamp(c.TextScale == 0 ? 100 : c.TextScale, 60, 200),
                 ShowLabels = c.ShowLabels,
                 Label1 = CleanLabel(c.Label1),
                 Label2 = CleanLabel(c.Label2),
@@ -561,6 +575,14 @@ public sealed class FanManager : BackgroundService
             return true;
         }
     }
+
+    public static string AlertKey(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"\d+([.,]\d+)?", "#");
+    /// <summary>Safety warnings (something is too hot, the pump stopped) are always shown.</summary>
+    static bool IsSafetyAlert(string text) => text.Contains("forced to 100%") || text.StartsWith("Kraken pump reports 0 RPM");
+
+    List<AlertDto> BuildAlerts(List<string> alerts) => alerts.Distinct()
+        .Select(a => new AlertDto(AlertKey(a), a, !IsSafetyAlert(a)))
+        .Where(a => !a.Muteable || !_cfg.MutedAlerts.Contains(a.Key)).ToList();
 
     static List<CurvePoint> CleanCurve(List<CurvePoint> pts) => pts.Take(12)
         .Select(x => new CurvePoint { TempC = Math.Clamp(MathF.Round(x.TempC, 1), 0, 110), Percent = Math.Clamp(MathF.Round(x.Percent), 0, 100) })
@@ -803,18 +825,45 @@ public sealed class FanManager : BackgroundService
         foreach (var ch in AllChannels())
         {
             var rt = _rt[ch.Id];
-            bool shouldSpin = ch.IsPump || (ch.DutyPercent ?? 0) >= 30;
-            if (ch.Rpm > 0) rt.EverSpun = true;
-            if (ch.Rpm == 0 && shouldSpin) rt.ZeroRpmSince ??= now; else { rt.ZeroRpmSince = null; rt.StopLogged = false; }
+            _cfg.Channels.TryGetValue(ch.Id, out var scc);
+            float duty = ch.DutyPercent ?? 0;
+            bool busy = _cal?.Id == ch.Id || _calQueue.Contains(ch.Id) || _identify.ContainsKey(ch.Id);
+
+            // Learn zero-RPM fans: if it sat at 0 RPM at some speed and later spun up by itself when asked
+            // for more, resting at that speed is normal for this fan, not a fault.
+            if (ch.Rpm > 0)
+            {
+                if (rt.RestDuty is float rd && rt.EverSpun && !ch.IsPump && !busy && scc != null && rd <= 60 && rd > (scc.RestsBelowPercent ?? 0))
+                {
+                    scc.RestsBelowPercent = MathF.Ceiling(rd);
+                    ConfigStore.Save(_cfg);
+                }
+                rt.RestDuty = null;
+                rt.EverSpun = true;
+            }
+            else if (ch.Rpm == 0 && rt.EverSpun && !busy) rt.RestDuty = Math.Max(rt.RestDuty ?? 0, duty);
+
+            // Only a fan asked to run fast that still reports 0 RPM is a problem. "Fast" is above where this
+            // fan normally rests (learned, or from calibration), and never below 50%.
+            float high = ch.IsPump ? 0 : Math.Clamp(Math.Max(50, Math.Max((scc?.RestsBelowPercent ?? 0) + 20,
+                (scc?.Calibration?.StartsAtPercent ?? 0) + 20)), 50, 90);
+            bool shouldSpin = ch.IsPump || duty >= high;
+            if (ch.Rpm == 0 && shouldSpin && !busy) rt.ZeroRpmSince ??= now; else { rt.ZeroRpmSince = null; rt.StopLogged = false; }
             if (rt.ZeroRpmSince is DateTime since)
             {
                 var secs = (now - since).TotalSeconds;
                 if (ch.IsPump && secs >= 3) { pumpStalled = true; alerts.Add("Kraken pump reports 0 RPM: all fans forced to 100%. Check the pump's power cable."); }
-                if (secs >= 5 && rt.EverSpun && !rt.StopLogged) { rt.StopLogged = true; if (_cfg.HealthEnabled) _health.Stopped(ch.Id, DateTime.Now);
+                double limit = ch.IsPump ? 5 : 8;   // give a fan time to spin up from a standstill
+                if (secs >= limit && rt.EverSpun && !rt.StopLogged)
+                {
+                    rt.StopLogged = true;
+                    if (_cfg.HealthEnabled) _health.Stopped(ch.Id, DateTime.Now);
                     if (_cfg.NotifyFanStops && !IsHidden(ch))
                         Notify("stop:" + ch.Id, $"{Name(ch)} stopped", ch.IsPump ? "The Kraken pump reports 0 RPM. All fans are at 100%. Check the pump's power cable."
-                            : "It reports 0 RPM while it should be spinning. Check that it's plugged in and nothing is blocking it.", TimeSpan.FromMinutes(30)); }
-                if (!ch.IsPump && secs >= 5 && rt.EverSpun && !IsHidden(ch)) alerts.Add($"{Name(ch)} reports 0 RPM while it should be spinning (unplugged, stalled, or zero-RPM fan).");
+                            : $"It reports 0 RPM while set to {duty:0}%. Check that it's plugged in and nothing is blocking it.", TimeSpan.FromMinutes(30));
+                }
+                if (!ch.IsPump && secs >= limit && rt.EverSpun && !IsHidden(ch))
+                    alerts.Add($"{Name(ch)} reports 0 RPM while set to {duty:0}% (it should be spinning by now). Check that it's plugged in and nothing is blocking it.");
             }
         }
 
@@ -962,7 +1011,7 @@ public sealed class FanManager : BackgroundService
                 cc.Mode == FanMode.Auto && rt.LearnActive,
                 _sameAs.TryGetValue(ch.Id, out var dup) && AllChannels().FirstOrDefault(x => x.Id == dup) is { } dupCh ? Name(dupCh) : null,
                 FanType(ch, cc.Calibration),
-                cc.Group, cc.Curve));
+                cc.Group, cc.Curve, cc.RestsBelowPercent));
         }
 
         // --- snapshot + history ---
@@ -993,14 +1042,15 @@ public sealed class FanManager : BackgroundService
 
         State = new StateDto(t,
             sensors.Select(s => new SensorDto(s.Id, SensorName(s), s.Name, s.Kind.ToString(), s.ValueC)).ToList(),
-            SortByOrder(chDtos), alerts.Distinct().ToList(), devices, safety, _cal != null || _calQueue.Count > 0,
+            SortByOrder(chDtos), BuildAlerts(alerts), devices, safety, _cal != null || _calQueue.Count > 0,
             _mb?.CpuLoad, Learner.LevelNames[level],
             sensors.Where(x => x.Kind is SensorKind.Cpu or SensorKind.Liquid)
                    .Select(x => new UsualDto(x.Id, SensorName(x), Enumerable.Range(0, Learner.Levels).Select(l => _learn.Average(x.Id, l) is double a ? Math.Round(a, 1) : (double?)null).ToArray()))
                    .ToList(),
             _cfg.LearningEnabled,
             _activeSchedule is { } sch ? $"{sch.Name} ({(sch.Profile == "Custom" ? "custom" : sch.Profile.ToLowerInvariant())}{(sch.MaxSpeed is int mx ? $", max {mx}%" : "")})" : null,
-            _cfg.HealthEnabled, _cfg.Profile, _notices.ToList(), _resumeCount);
+            _cfg.HealthEnabled, _cfg.Profile, _notices.ToList(), _resumeCount, _cfg.HeaderReadouts?.ToList(),
+            _cfg.MutedAlerts.Count);
     }
 
     /// <summary>The sensors a fan follows: its chosen list, its single chosen sensor, or the default.</summary>

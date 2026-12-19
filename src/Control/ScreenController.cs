@@ -221,7 +221,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                 var info = BuildInfo(cfg);
                 if (cfg.Mode == ScreenMode.Info)
                 {
-                    frame = DrawInfoScreen(info, OverlayKindOf(cfg));
+                    frame = DrawInfoScreen(info, OverlayKindOf(cfg), cfg.TextScale / 100f);
                     delay = 2000;
                     animated = false;
                 }
@@ -246,8 +246,8 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                     delay = Math.Max(delay, 1000 / Math.Max(1, cfg.MaxFps));
                 }
 
-                if (cfg.Mode != ScreenMode.Info && info.Count > 0) DrawOverlay(frame, info, OverlayKindOf(cfg), cfg.OverlayPosition, cfg.OverlayBackground);
-                string? overlay = info.Count == 0 ? null : string.Join("|", info.Select(i => i.Label + "=" + i.Value)) + "|" + cfg.OverlayPosition + cfg.OverlayBackground;
+                if (cfg.Mode != ScreenMode.Info && info.Count > 0) DrawOverlay(frame, info, OverlayKindOf(cfg), cfg.OverlayPosition, cfg.OverlayBackground, cfg.TextScale / 100f);
+                string? overlay = info.Count == 0 ? null : string.Join("|", info.Select(i => i.Label + "=" + i.Value)) + "|" + cfg.OverlayPosition + cfg.OverlayBackground + cfg.TextScale;
 
                 // A still picture is only re-sent when its temperature text changes (checked every 2 s).
                 bool needSend = animated || overlay != _lastOverlay || DateTime.UtcNow - _lastStaticSent > TimeSpan.FromMinutes(10);
@@ -456,27 +456,30 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
     }
 
     /// <summary>Readouts along the bottom of the logo or picture: one big pill, or two side by side.</summary>
-    static void DrawOverlay(Bitmap bmp, List<(string Label, string Value)> items, string kind, string position, bool background)
+    static void DrawOverlay(Bitmap bmp, List<(string Label, string Value)> items, string kind, string position, bool background, float scale = 1)
     {
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         using var bg = new SolidBrush(Color.FromArgb(205, 20, 20, 40));
-        using var labelFont = new Font("Segoe UI", 12, FontStyle.Bold, GraphicsUnit.Pixel);
         using var labelBrush = new SolidBrush(Color.FromArgb(200, 210, 220));
         using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        scale = Math.Clamp(scale, 0.6f, 2f);
 
         // the clock shows just the time on top of a picture
         var show = kind == "Clock" ? items.Take(1).ToList() : items.Take(2).ToList();
         if (show.Count == 1)
         {
             var (label, value) = show[0];
-            using var big = new Font("Segoe UI", 32, FontStyle.Bold, GraphicsUnit.Pixel);
-            var vs = g.MeasureString(value, big);
+            // one pill: as big as asked, but never wider than the screen
+            float maxW = 224;
+            using var labelFont = FitFont(g, label.ToUpperInvariant(), 12 * scale, maxW * 0.35f);
             var ls = label == "" ? SizeF.Empty : g.MeasureString(label.ToUpperInvariant(), labelFont);
-            float w = vs.Width + (ls.Width > 0 ? ls.Width + 6 : 0) + 22;
-            float py = position == "Top" ? 18 : position == "Middle" ? 96 : 176;
-            var r = new RectangleF((240 - w) / 2, py, w, 48);
+            using var big = FitFont(g, value, 32 * scale, maxW - 22 - (ls.Width > 0 ? ls.Width + 6 : 0));
+            var vs = g.MeasureString(value, big);
+            float w = vs.Width + (ls.Width > 0 ? ls.Width + 6 : 0) + 22, h = Math.Max(vs.Height, ls.Height) + 10;
+            float py = position == "Top" ? 18 : position == "Middle" ? (240 - h) / 2 : 240 - 16 - h;
+            var r = new RectangleF((240 - w) / 2, py, w, h);
             if (background) using (var pill = Pill(r)) g.FillPath(bg, pill);
             float x = r.X + 11;
             if (ls.Width > 0)
@@ -488,20 +491,40 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         }
         else
         {
-            using var mid = new Font("Segoe UI", 20, FontStyle.Bold, GraphicsUnit.Pixel);
-            float py = position == "Top" ? 14 : position == "Middle" ? 91 : 168;
+            // two pills side by side, each up to half the screen
+            float pw = Math.Min(110, 104 * scale), labelH = show.Any(i => i.Label != "") ? 16 * scale : 0;
+            using var labelFont = new Font("Segoe UI", 12 * scale, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var mid = FitFont(g, show.OrderByDescending(i => i.Value.Length).First().Value, 20 * scale, pw - 8);
+            float valueH = g.MeasureString("0", mid).Height;
+            float ph = labelH + valueH + 8;
+            float py = position == "Top" ? 14 : position == "Middle" ? (240 - ph) / 2 : 240 - 14 - ph;
+            float gap = 8, x0 = (240 - (pw * 2 + gap)) / 2;
             for (int i = 0; i < show.Count; i++)
             {
-                var r = new RectangleF(12 + i * 112, py, 104, 58);
+                var r = new RectangleF(x0 + i * (pw + gap), py, pw, ph);
                 if (background) using (var pill = Pill(new RectangleF(r.X, r.Y, r.Width, r.Height))) g.FillPath(bg, pill);
                 if (show[i].Label == "")
                     ShadowText(g, show[i].Value, mid, Brushes.White, r, !background, center);
                 else
                 {
-                    ShadowText(g, show[i].Label.ToUpperInvariant(), labelFont, labelBrush, new RectangleF(r.X, r.Y + 5, r.Width, 16), !background, center);
-                    ShadowText(g, show[i].Value, mid, Brushes.White, new RectangleF(r.X, r.Y + 20, r.Width, 34), !background, center);
+                    using var lf = FitFont(g, show[i].Label.ToUpperInvariant(), 12 * scale, pw - 8);
+                    ShadowText(g, show[i].Label.ToUpperInvariant(), lf, labelBrush, new RectangleF(r.X, r.Y + 4, r.Width, labelH), !background, center);
+                    ShadowText(g, show[i].Value, mid, Brushes.White, new RectangleF(r.X, r.Y + 4 + labelH, r.Width, valueH), !background, center);
                 }
             }
+        }
+    }
+
+    /// <summary>A bold font at the asked size, made smaller if needed so the text fits maxWidth.</summary>
+    static Font FitFont(Graphics g, string text, float sizePx, float maxWidth)
+    {
+        float size = Math.Max(6, sizePx);
+        while (true)
+        {
+            var f = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
+            if (size <= 8 || string.IsNullOrEmpty(text) || g.MeasureString(text, f).Width <= maxWidth) return f;
+            f.Dispose();
+            size *= 0.92f;
         }
     }
 
@@ -522,7 +545,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
     }
 
     /// <summary>The info screen: navy with a band of stars and stripes, and big readouts.</summary>
-    static Bitmap DrawInfoScreen(List<(string Label, string Value)> items, string kind)
+    static Bitmap DrawInfoScreen(List<(string Label, string Value)> items, string kind, float scale = 1)
     {
         const int S = 240;
         var bmp = new Bitmap(S, S, PixelFormat.Format24bppRgb);
@@ -550,22 +573,26 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         float top = 34, height = 176;
         if (clock)
         {
-            using var timeFont = new Font("Segoe UI", 64, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var dateFont = new Font("Segoe UI", 18, FontStyle.Bold, GraphicsUnit.Pixel);
+            scale = Math.Clamp(scale, 0.6f, 1.4f);   // the clock already fills the screen
+            using var timeFont = FitFont(g, items[0].Value, 64 * scale, 216);
+            using var dateFont = FitFont(g, items[1].Value.ToUpperInvariant(), 18 * scale, 200);
             g.DrawString(items[0].Value, timeFont, Brushes.White, new RectangleF(0, top, S, 80), center);
             g.DrawString(items[1].Value.ToUpperInvariant(), dateFont, labelBrush, new RectangleF(0, top + 78, S, 24), center);
             if (items.Count > 2)
             {
-                using var tf = new Font("Segoe UI", 28, FontStyle.Bold, GraphicsUnit.Pixel);
-                g.DrawString(items[2].Label == "" ? items[2].Value : $"{items[2].Label.ToUpperInvariant()}  {items[2].Value}", tf, Brushes.White, new RectangleF(0, top + 108, S, 50), center);
+                var line = items[2].Label == "" ? items[2].Value : $"{items[2].Label.ToUpperInvariant()}  {items[2].Value}";
+                using var tf = FitFont(g, line, 28 * scale, 200);
+                g.DrawString(line, tf, Brushes.White, new RectangleF(0, top + 108, S, 50), center);
             }
             return bmp;
         }
 
         float row = height / items.Count;
-        float valueSize = items.Count == 1 ? 84 : items.Count == 2 ? 50 : 34;
-        float labelSize = items.Count == 1 ? 20 : 15;
-        using var vf = new Font("Segoe UI", valueSize, FontStyle.Bold, GraphicsUnit.Pixel);
+        scale = Math.Clamp(scale, 0.6f, 2f);
+        float labelSize = (items.Count == 1 ? 20 : 15) * Math.Min(scale, 1.5f);
+        // the value grows with the text size but always fits its row and the screen's width
+        float valueSize = Math.Min((items.Count == 1 ? 84 : items.Count == 2 ? 50 : 34) * scale, (row - labelSize - 4) * 0.8f);
+        using var vf = FitFont(g, items.OrderByDescending(i => i.Value.Length).First().Value, valueSize, 212);
         using var lf = new Font("Segoe UI", labelSize, FontStyle.Bold, GraphicsUnit.Pixel);
         for (int i = 0; i < items.Count; i++)
         {

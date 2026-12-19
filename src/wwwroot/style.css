@@ -362,3 +362,17 @@ dialog.link-dlg { width: min(440px, 92vw); }
 .link-dlg .row input { flex: 1; }
 .sub-opts { display: grid; gap: 8px; padding-left: 24px; }
 .sub-opts.off { opacity: .5; pointer-events: none; }
+
+/* warnings with Hide / Don't warn again */
+.alert { display: flex; align-items: center; gap: 12px; }
+.alert > span:first-child { flex: 1; }
+.alert-btns { display: flex; gap: 12px; white-space: nowrap; }
+.alert-btns .linkish { color: inherit; opacity: .8; font-size: 12px; }
+.alert-btns .linkish:hover { opacity: 1; text-decoration: underline; }
+.muted-list { display: grid; gap: 6px; }
+.muted-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; }
+/* top readouts editor */
+.ro-edit { align-self: center; opacity: .5; font-size: 14px; }
+.readouts:hover .ro-edit { opacity: 1; }
+.ro-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ro-row .ghost.small { padding: 2px 8px; }

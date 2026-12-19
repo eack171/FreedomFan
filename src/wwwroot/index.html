@@ -130,6 +130,7 @@
           </div>
           <div class="row textRow labelEdit" id="label1Row"><label id="l1Label">First label</label><input type="text" id="screenLabel1" maxlength="16" placeholder="Automatic"></div>
           <div class="row textRow labelEdit" id="label2Row"><label>Second label</label><input type="text" id="screenLabel2" maxlength="16" placeholder="Automatic"></div>
+          <div class="row textRow"><label>Text size</label><input type="range" id="screenTextSize" min="60" max="200" step="10"><span id="screenTextSizeVal"></span></div>
           <div class="row textRow overRow"><label>Position</label>
             <div class="seg" id="screenPos"><button data-v="Top">Top</button><button data-v="Middle">Middle</button><button data-v="Bottom">Bottom</button></div>
           </div>
@@ -276,6 +277,11 @@
         <p class="note">Notifications come from the tray icon, so they need Freedom Fan's tray icon running. Each one is shown at most
           once every so often, so a warm afternoon won't flood you.</p>
       </fieldset>
+      <fieldset>
+        <legend>Muted warnings</legend>
+        <div id="mutedList" class="muted-list"></div>
+        <p class="note">Warnings you chose "Don't warn again" for. Safety warnings (something too hot, the pump stopped) can't be muted.</p>
+      </fieldset>
       </section>
 
       <section class="set-page" data-set="appearance" hidden>
@@ -344,6 +350,15 @@
 
         </div>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="roDlg" class="link-dlg">
+    <form method="dialog">
+      <h2>Top readouts</h2>
+      <p class="note">Tick the temperatures to show at the top of the window, and use the arrows to order them.</p>
+      <div id="roList" class="link-list"></div>
+      <div class="actions"><button type="button" class="ghost" id="roReset">Back to the usual ones</button><div class="spacer"></div><button value="done">Done</button></div>
     </form>
   </dialog>
 

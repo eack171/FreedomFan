@@ -132,12 +132,17 @@ function render(s) {
   $("#calAll").hidden = s.calibrating;
   $("#calCancel").hidden = !s.calibrating;
 
-  $("#alerts").innerHTML = s.alerts.map(a => `<div class="alert">${esc(a)}</div>`).join("");
+  renderAlerts(s);
 
   // headline readouts: CPU, GPU, liquid
-  const key = s.sensors.filter(x => x.kind !== "Other" && x.value != null);
-  $("#readouts").innerHTML = key.map(x =>
-    `<div class="readout"><b>${x.value.toFixed(1)}°</b><span>${esc(x.name)}</span></div>`).join("");
+  // your chosen temperatures, in your order (or the usual CPU / GPU / liquid ones)
+  const key = s.headerReadouts
+    ? s.headerReadouts.map(id => s.sensors.find(x => x.id === id)).filter(Boolean)
+    : s.sensors.filter(x => x.kind !== "Other" && x.value != null);
+  const ro = key.map(x =>
+    `<div class="readout"><b>${x.value != null ? x.value.toFixed(1) + "°" : "–"}</b><span>${esc(x.name)}</span></div>`).join("")
+    + `<button class="linkish ro-edit" id="roEdit" title="Choose which temperatures show here">✎</button>`;
+  if ($("#readouts").dataset.html !== ro) { $("#readouts").innerHTML = ro; $("#readouts").dataset.html = ro; $("#roEdit").onclick = openReadouts; }
 
   s.channels.forEach(renderFan);
   // Tucked away: fans you hid, plus empty headers (never seen spinning). Hiding doesn't change control.
@@ -251,6 +256,7 @@ function renderFan(c) {
        cal.stopsAtPercent != null ? `stops at ${Math.round(cal.stopsAtPercent)}%` : null,
        cal.startsAtPercent != null ? `restarts at ${Math.round(cal.startsAtPercent)}%`
          : cal.stopsAtPercent == null && !c.isPump ? (cal.minRpm ? `never stops (${cal.minRpm} RPM at lowest)` : "never stops") : null].filter(Boolean).join(" · ");
+  if (c.restsBelowPercent && !c.hidden) $(".calInfo", el).textContent += (cal ? " · " : "") + `rests below ${Math.round(c.restsBelowPercent)}% (normal for this fan)`;
   $(".calWarn", el).textContent = cal?.warning || "";
   $(".fanType", el).textContent = c.fanType || "";
   const curve = $(".calCurve", el);
@@ -664,6 +670,7 @@ $("#openSettings").onclick = async () => {
   schedules = JSON.parse(JSON.stringify(pick(cfg, "schedules") || [])).map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k[0].toLowerCase() + k.slice(1), v])));
   renderSchedules();
   $("#notifyOpts").classList.toggle("off", !pick(cfg, "notifyEnabled"));
+  renderMuted();
   let page = "general"; try { page = localStorage.getItem("ff.setPage") || "general"; } catch { }
   showSetPage(form.querySelector(`.set-page[data-set="${page}"]`) ? page : "general");
   dlg.showModal();
@@ -852,6 +859,71 @@ function updateKrakenTab(s) {
   if (!kraken && currentTab === "kraken") showTab("fans");
 }
 
+// ---------- warnings: hide for now, or don't show again ----------
+const hiddenAlerts = new Set(JSON.parse(sessionStorage.getItem("ff.hiddenAlerts") || "[]"));
+function renderAlerts(s) {
+  // a hidden warning comes back if it clears and then happens again
+  for (const k of [...hiddenAlerts]) if (!s.alerts.some(a => a.key === k)) hiddenAlerts.delete(k);
+  sessionStorage.setItem("ff.hiddenAlerts", JSON.stringify([...hiddenAlerts]));
+  const html = s.alerts.filter(a => !hiddenAlerts.has(a.key)).map(a => `<div class="alert" data-key="${esc(a.key)}">
+      <span>${esc(a.text)}</span>
+      <span class="alert-btns">
+        <button class="linkish a-hide" title="Hide until this happens again">Hide</button>
+        ${a.muteable ? `<button class="linkish a-mute" title="Never show this warning again (undo in Settings → Notifications)">Don't warn again</button>` : ""}
+      </span></div>`).join("");
+  const box = $("#alerts");
+  if (box.dataset.html === html) return;
+  box.dataset.html = html; box.innerHTML = html;
+  box.querySelectorAll(".alert").forEach(el => {
+    const k = el.dataset.key;
+    $(".a-hide", el).onclick = () => { hiddenAlerts.add(k); sessionStorage.setItem("ff.hiddenAlerts", JSON.stringify([...hiddenAlerts])); el.remove(); box.dataset.html = ""; };
+    const m = $(".a-mute", el);
+    if (m) m.onclick = async () => {
+      const cfg = await (await fetch("/api/config")).json();
+      const muted = [...new Set([...(pick(cfg, "mutedAlerts") || []), k])];
+      await send("POST", "/api/settings/patch", { mutedAlerts: muted }).catch(console.error);
+      el.remove(); box.dataset.html = "";
+    };
+  });
+}
+async function renderMuted() {
+  const cfg = lastCfg || await (await fetch("/api/config")).json();
+  const muted = pick(cfg, "mutedAlerts") || [];
+  $("#mutedList").innerHTML = muted.length ? muted.map((k, i) => `<div class="muted-row"><span>${esc(k.replace(/#/g, "…"))}</span>
+    <button type="button" class="ghost small" data-i="${i}">Show again</button></div>`).join("") : `<p class="note">No muted warnings.</p>`;
+  $("#mutedList").querySelectorAll("button").forEach(b => b.onclick = async () => {
+    const next = muted.filter((_, i) => i !== +b.dataset.i);
+    await patchSetting({ mutedAlerts: next });
+    renderMuted();
+  });
+}
+
+// ---------- which temperatures show at the top ----------
+function openReadouts() {
+  const ids = state.headerReadouts ?? state.sensors.filter(x => x.kind !== "Other").map(x => x.id);
+  roOrder = [...ids, ...state.sensors.map(x => x.id).filter(id => !ids.includes(id))];
+  roOn = new Set(ids);
+  renderReadoutList();
+  $("#roDlg").showModal();
+}
+let roOrder = [], roOn = new Set();
+function renderReadoutList() {
+  const byId = Object.fromEntries(state.sensors.map(x => [x.id, x]));
+  $("#roList").innerHTML = roOrder.filter(id => byId[id]).map((id, i, arr) => `<div class="ro-row">
+    <label class="check"><input type="checkbox" data-id="${esc(id)}" ${roOn.has(id) ? "checked" : ""}> ${esc(byId[id].name)}
+      <span class="note">${byId[id].value != null ? byId[id].value.toFixed(1) + "°" : ""}</span></label>
+    <span><button type="button" class="ghost small ro-up" data-i="${i}" ${i === 0 ? "disabled" : ""}>↑</button><button type="button" class="ghost small ro-down" data-i="${i}" ${i === arr.length - 1 ? "disabled" : ""}>↓</button></span>
+  </div>`).join("");
+  $("#roList").querySelectorAll("input").forEach(c => c.onchange = () => { c.checked ? roOn.add(c.dataset.id) : roOn.delete(c.dataset.id); saveReadouts(); });
+  const swap = (i, j) => { [roOrder[i], roOrder[j]] = [roOrder[j], roOrder[i]]; renderReadoutList(); saveReadouts(); };
+  $("#roList").querySelectorAll(".ro-up").forEach(b => b.onclick = () => swap(+b.dataset.i, +b.dataset.i - 1));
+  $("#roList").querySelectorAll(".ro-down").forEach(b => b.onclick = () => swap(+b.dataset.i, +b.dataset.i + 1));
+}
+function saveReadouts() {
+  send("POST", "/api/settings/patch", { headerReadouts: roOrder.filter(id => roOn.has(id)) }).catch(console.error);
+}
+$("#roReset").onclick = () => { send("POST", "/api/settings/patch", { headerReadouts: null }).catch(console.error); $("#roDlg").close(); };
+
 // ---------- quick profiles ----------
 $("#profileSeg").onclick = async (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -943,6 +1015,9 @@ async function pollScreen() {
   for (const [id, v] of [["#screenZoom", screen.imageZoom], ["#screenPanX", screen.imageOffsetX], ["#screenPanY", screen.imageOffsetY]])
     if (document.activeElement !== $(id)) $(id).value = v;
   $("#screenZoomVal").textContent = $("#screenZoom").value + "%";
+  const ts = $("#screenTextSize");
+  if (document.activeElement !== ts) ts.value = screen.textScale ?? 100;
+  $("#screenTextSizeVal").textContent = ts.value + "%";
   // readout text
   const hasText = kind.value !== "None" && screen.mode !== "Liquid";
   const labelled = kind.value === "TwoTemps" || kind.value === "Fans" ? 2 : kind.value === "Clock" ? (screen.overlaySensorId ? 1 : 0) : kind.value === "Temp" ? 1 : 0;
@@ -972,7 +1047,7 @@ async function putScreen(changes) {
                  overlaySensorId2: screen.overlaySensorId2 || "", clock24h: !!screen.clock24h,
                  maxFps: screen.maxFps, showLabels: screen.showLabels !== false,
                  label1: screen.label1 || "", label2: screen.label2 || "",
-                 overlayPosition: screen.overlayPosition || "Bottom", overlayBackground: screen.overlayBackground !== false,
+                 textScale: screen.textScale ?? 100, overlayPosition: screen.overlayPosition || "Bottom", overlayBackground: screen.overlayBackground !== false,
                  imageFit: screen.imageFit || "Fill", imageZoom: screen.imageZoom ?? 100,
                  imageOffsetX: screen.imageOffsetX ?? 0, imageOffsetY: screen.imageOffsetY ?? 0, ...changes };
   await send("PUT", "/api/screen", body).catch(console.error);
@@ -997,6 +1072,8 @@ for (const [id, key] of [["#screenLabel1", "label1"], ["#screenLabel2", "label2"
   $(id).onchange = (e) => putScreen({ [key]: e.target.value.trim() });
   $(id).onkeydown = (e) => { if (e.key === "Enter") e.target.blur(); };
 }
+$("#screenTextSize").oninput = (e) => $("#screenTextSizeVal").textContent = e.target.value + "%";
+$("#screenTextSize").onchange = (e) => putScreen({ textScale: +e.target.value });
 $("#screenPos").onclick = (e) => { const b = e.target.closest("button"); if (b) putScreen({ overlayPosition: b.dataset.v }); };
 $("#screenBg").onchange = (e) => putScreen({ overlayBackground: e.target.checked });
 $("#screenUpload").onclick = () => chooseFile("screen", $("#screenFile"));

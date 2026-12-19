@@ -89,6 +89,7 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   - **Labels:** type your own text for the label next to each readout (up to 16 characters, e.g. "CPU"
     instead of "Core (Tctl/Tdie)"), leave it blank for the automatic name, or switch labels off to show
     just the numbers.
+  - **Text size**: 60–200%. Text that would run off the round screen is shrunk to fit.
   - **Text position** on a logo or picture: top, middle or bottom, with or without the dark background
     behind it (without it, the text gets a shadow so it stays readable).
   - **Picture fit** (for your own picture/GIF): *Fill screen* (crop the edges), *Whole picture* (fits
@@ -138,6 +139,21 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   Sensor names, Hardware (Kraken and GPU options, the Devices list) and Updates & backup.
   Settings save the moment you change them ("Saved ✓").
 - **Copy diagnostics** (Settings → Hardware) gathers everything needed to troubleshoot, including recent errors.
+
+### Warnings
+- Each warning has **Hide** (until it clears and happens again) and **Don't warn again**. Muted warnings
+  are listed in Settings → Notifications, where *Show again* brings one back. Safety warnings
+  (something too hot, the pump stopped) can be hidden for now but never muted, and the safety action
+  itself always happens.
+- **0 RPM is only a problem when a fan should be spinning.** Many fans stop on purpose at low speeds
+  (zero-RPM / semi-passive fans). Freedom Fan learns this: when a fan that sat at 0 RPM spins up by itself
+  once it's asked for more, it remembers that resting below that speed is normal ("rests below N%" on
+  its card). It only warns when a fan reports 0 RPM while set well above that (at least 50%, and
+  above where calibration found it restarts) for 8 seconds.
+
+### Top readouts
+- Click **✎** next to the temperatures at the top of the window to pick which ones show and in what order.
+  *Back to the usual ones* restores the CPU / GPU / liquid default.
 
 ### Profiles
 - **Auto / Quiet / Balanced / Cool** at the top of the window, in the tray icon's menu, and optionally with
