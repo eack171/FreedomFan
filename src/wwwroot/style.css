@@ -218,3 +218,9 @@ body[data-header="plain"] header::after { background: var(--line); height: 1px; 
 .fanType:empty { display: none; }
 /* Hidden fans (shown via "Show N hidden fans") stay quiet: no notes, warnings or badges. */
 .fan.tucked :is(.learnBadge, .sysNote, .fanType, .calCurve, .calWarn, .calInfo, .badge) { display: none !important; }
+
+.grip { cursor: grab; color: var(--muted); font-size: 16px; line-height: 1; padding: 2px 6px 2px 0; user-select: none; touch-action: none; }
+.grip:hover { color: var(--text); }
+.drag-ghost { position: fixed; z-index: 1000; pointer-events: none; opacity: .92; box-shadow: 0 12px 32px rgba(0,0,0,.45); transform: rotate(1deg); margin: 0; }
+.fan.drag-source { opacity: .25; outline: 2px dashed var(--accent); outline-offset: -2px; }
+body:has(.drag-ghost) { cursor: grabbing; user-select: none; }

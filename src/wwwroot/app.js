@@ -141,6 +141,11 @@ function render(s) {
 
   s.channels.forEach(renderFan);
   // Tucked away: fans you hid, plus empty headers (never seen spinning). Hiding doesn't change control.
+  if (!dragging && Date.now() > holdOrderUntil) {
+    const box = $("#fans"), want = s.channels.map(c => cards.get(c.id)?.el).filter(Boolean);
+    const have = [...box.querySelectorAll(":scope > .fan")];
+    if (want.some((el, i) => have[i] !== el)) want.forEach(el => box.appendChild(el));
+  }
   const tucked = s.channels.filter(c => c.hidden || isUnused(c));
   s.channels.forEach(c => { const k = cards.get(c.id); if (k) { k.el.hidden = !showUnused && tucked.includes(c); k.el.classList.toggle("tucked", tucked.includes(c)); } });
   const tb = $("#toggleUnused");
@@ -250,11 +255,56 @@ function curveSvg(cal) {
     <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="1.6"/>${stop}</svg>`;
 }
 
+// ---------- drag to reorder fan cards ----------
+let dragging = null, holdOrderUntil = 0;
+function startDrag(e, el) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const box = $("#fans"), r = el.getBoundingClientRect();
+  const ghost = el.cloneNode(true);
+  ghost.classList.add("drag-ghost");
+  Object.assign(ghost.style, { width: r.width + "px", height: r.height + "px", left: r.left + "px", top: r.top + "px" });
+  document.body.appendChild(ghost);
+  el.classList.add("drag-source");
+  dragging = { el, ghost, dx: e.clientX - r.left, dy: e.clientY - r.top };
+  const move = (ev) => {
+    ghost.style.left = ev.clientX - dragging.dx + "px";
+    ghost.style.top = ev.clientY - dragging.dy + "px";
+    const over = [...box.querySelectorAll(":scope > .fan:not([hidden])")].find(c => {
+      if (c === el) return false;
+      const b = c.getBoundingClientRect();
+      return ev.clientX >= b.left && ev.clientX <= b.right && ev.clientY >= b.top && ev.clientY <= b.bottom;
+    });
+    if (over) {
+      const b = over.getBoundingClientRect();
+      const after = ev.clientX > b.left + b.width / 2;
+      const ref = after ? over.nextSibling : over;
+      if (ref !== el && el.nextSibling !== ref) box.insertBefore(el, ref);
+    }
+    // scroll the page when dragging near the top or bottom edge
+    if (ev.clientY < 40) scrollBy(0, -12); else if (ev.clientY > innerHeight - 40) scrollBy(0, 12);
+  };
+  const up = () => {
+    removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+    ghost.remove(); el.classList.remove("drag-source");
+    const order = [...box.querySelectorAll(":scope > .fan")].map(c => c.dataset.id);
+    const before = state.channels.map(c => c.id);
+    dragging = null;
+    if (order.join("|") !== before.join("|")) {
+      const byId = new Map(state.channels.map(c => [c.id, c]));
+      state.channels = order.map(id => byId.get(id)).filter(Boolean);   // keep it in place until the server agrees
+      holdOrderUntil = Date.now() + 2000;
+      patchSetting({ fanOrder: order });
+    }
+  };
+  addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+}
+
 function createCard(c) {
   const el = document.createElement("div");
   el.className = "fan";
   el.innerHTML = `
-    <div class="fan-top"><div class="fan-name" title="Click to rename"></div><button class="renameBtn" title="Rename">✎</button>${c.isPump ? '<span class="tag">pump</span>' : c.isGpu ? '<span class="tag">GPU</span>' : ""}</div>
+    <div class="fan-top"><span class="grip" title="Drag to move this card">⠿</span><div class="fan-name" title="Click to rename"></div><button class="renameBtn" title="Rename">✎</button>${c.isPump ? '<span class="tag">pump</span>' : c.isGpu ? '<span class="tag">GPU</span>' : ""}</div>
     <div class="fan-nums"><div><b class="rpm"></b><span>RPM</span></div><div><b class="duty"></b><span>%</span></div></div>
     <div class="learnBadge"></div>
     <div class="seg mode"><button data-mode="Auto">Auto</button><button data-mode="Manual">Manual</button><button data-mode="System">System</button></div>
@@ -274,6 +324,8 @@ function createCard(c) {
     </div>
     <div class="badge"></div>`;
   $("#fans").appendChild(el);
+  el.dataset.id = c.id;
+  $(".grip", el).addEventListener("pointerdown", (e) => startDrag(e, el));
   const card = { el, editingName: false };
   cards.set(c.id, card);
 

@@ -154,6 +154,13 @@ public sealed class FanManager : BackgroundService
         }
     }
 
+    List<ChannelDto> SortByOrder(List<ChannelDto> list)
+    {
+        if (_cfg.FanOrder.Count == 0) return list;
+        int Rank(string id) { int i = _cfg.FanOrder.IndexOf(id); return i < 0 ? int.MaxValue : i; }
+        return list.Select((c, i) => (c, i)).OrderBy(x => Rank(x.c.Id)).ThenBy(x => x.i).Select(x => x.c).ToList();
+    }
+
     /// <summary>What kind of fan the calibration found, in plain words.</summary>
     static string? FanType(IFanChannel ch, CalibrationResult? cal)
     {
@@ -230,6 +237,10 @@ public sealed class FanManager : BackgroundService
                         EnsureChannels();
                         break;
                     case "theme": _cfg.Theme = ParseTheme(v); break;
+                    case "fanorder":
+                        _cfg.FanOrder = v.EnumerateArray().Select(x => x.GetString()).OfType<string>()
+                            .Where(x => x.Length <= 200).Distinct().Take(100).ToList();
+                        break;
                     case "learningenabled": _cfg.LearningEnabled = v.GetBoolean(); break;
                     case "autobalance": _cfg.AutoBalance = Math.Clamp(v.GetInt32(), 0, 100); break;
                     case "traystyle": _cfg.TrayStyle = v.GetString() == "Flag" ? "Flag" : "Clear"; break;
@@ -404,6 +415,7 @@ public sealed class FanManager : BackgroundService
             if (incoming.Screen != null) _cfg.Screen = incoming.Screen;
             foreach (var (id, c) in incoming.Channels)
                 _cfg.Channels[id] = c;
+            if (incoming.FanOrder is { Count: > 0 }) _cfg.FanOrder = incoming.FanOrder.Take(100).ToList();
             foreach (var (id, n) in incoming.SensorNames ?? new())
                 _cfg.SensorNames[id] = n;          // fans not present on this PC are kept but simply unused
             foreach (var r in _rt.Values) { r.AutoTarget = -1; }
@@ -808,7 +820,7 @@ public sealed class FanManager : BackgroundService
 
         State = new StateDto(t,
             sensors.Select(s => new SensorDto(s.Id, SensorName(s), s.Name, s.Kind.ToString(), s.ValueC)).ToList(),
-            chDtos, alerts.Distinct().ToList(), devices, safety, _cal != null || _calQueue.Count > 0,
+            SortByOrder(chDtos), alerts.Distinct().ToList(), devices, safety, _cal != null || _calQueue.Count > 0,
             _mb?.CpuLoad, Learner.LevelNames[level],
             sensors.Where(x => x.Kind is SensorKind.Cpu or SensorKind.Liquid)
                    .Select(x => new UsualDto(x.Id, SensorName(x), Enumerable.Range(0, Learner.Levels).Select(l => _learn.Average(x.Id, l) is double a ? Math.Round(a, 1) : (double?)null).ToArray()))

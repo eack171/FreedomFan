@@ -34,6 +34,8 @@ until you switch a fan to Auto or Manual.
   the speed to settle, not a fixed delay), finds where it stops and where it restarts from a standstill,
   and sets its Minimum safely above both. The card shows the measured speed curve, and a warning if
   the speed barely changes (usually a 3-pin fan on a header in PWM mode; switch it to DC in the BIOS).
+- **Rearrange** the fan cards by dragging the ⠿ handle in a card's top-left corner. The order is saved
+  (and included in settings backups).
 - **Identify**: spins one fan up, down and up again over about 8 seconds so you can see which one it is.
 - **Hide**: removes a fan card from the list without changing how that fan is controlled. Empty
   headers (nothing plugged in) are tucked away automatically. Use *Show N hidden fans* to see them again.

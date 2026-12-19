@@ -183,6 +183,8 @@ public sealed class AppConfig
 
     /// <summary>Your own names for temperature sensors (sensor id → name).</summary>
     public Dictionary<string, string> SensorNames { get; set; } = new();
+    /// <summary>Order of the fan cards, as arranged by dragging. Fans not listed go at the end.</summary>
+    public List<string> FanOrder { get; set; } = new();
 
     /// <summary>Which sensor the taskbar tray icon shows. Null = the CPU.</summary>
     public string? TraySensorId { get; set; }
