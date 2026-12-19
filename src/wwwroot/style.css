@@ -97,3 +97,7 @@ header button.ghost {
 header button.ghost:hover { background: #4b4a88; }
 .section-head { display: flex; align-items: baseline; gap: 12px; }
 button.linkish { background: none; border: 0; color: var(--accent); padding: 0; font-size: 12px; }
+.update-bar { margin: 10px 20px 0; padding: 10px 14px; border-radius: 8px; background: #16283a; border: 1px solid #2c5a80;
+  display: flex; align-items: center; gap: 12px; color: #d6ecff; }
+.update-bar span { flex: 1; }
+.update-row { justify-content: space-between; }

@@ -22,6 +22,14 @@ if (args.Contains("--install", StringComparer.OrdinalIgnoreCase) ||
     Environment.Exit(ServiceInstaller.Run(args));
 }
 
+// Started by the updater: wait for the old copy to exit and free the port.
+var fromIdx = Array.FindIndex(args, a => a.Equals("--updated-from", StringComparison.OrdinalIgnoreCase));
+if (fromIdx >= 0 && fromIdx + 1 < args.Length && int.TryParse(args[fromIdx + 1], out var oldPid))
+{
+    try { Process.GetProcessById(oldPid).WaitForExit(20000); } catch { }
+}
+Updater.CleanUp();
+
 // Already running (e.g. the service is installed)? Just open the window instead of starting a second copy.
 if (!WindowsServiceHelpers.IsWindowsService())
 {
@@ -49,6 +57,8 @@ builder.Configuration["AllowedHosts"] = "127.0.0.1;localhost";
 builder.Logging.AddEventLog(o => o.SourceName = "Freedom Fan");
 
 builder.Services.AddSingleton(ConfigStore.Load());
+builder.Services.AddSingleton<Updater>();
+builder.Services.AddHostedService<UpdateChecker>();
 builder.Services.AddSingleton<FanManager>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FanManager>());
 builder.Services.ConfigureHttpJsonOptions(o =>
@@ -88,6 +98,15 @@ api.MapPut("/channel", (FanManager m, ChannelPatch p) => m.PatchChannel(p) ? Res
 api.MapPost("/calibrate", (FanManager m, string? id) => Results.Ok(new { queued = m.StartCalibration(string.IsNullOrEmpty(id) ? null : id) }));
 api.MapPost("/calibrate/cancel", (FanManager m) => { m.CancelCalibration(); return Results.NoContent(); });
 api.MapGet("/diagnostics", (FanManager m) => Results.Text(m.Diagnostics()));
+// In-app updates.
+api.MapGet("/update", (Updater u) => Results.Ok(u.Info()));
+api.MapPost("/update/check", async (Updater u) => { await u.CheckAsync(); return Results.Ok(u.Info()); });
+api.MapPost("/update/apply", (Updater u) =>
+{
+    _ = Task.Run(() => u.ApplyAsync(() => app.StopAsync()));
+    return Results.Accepted();
+});
+
 // "Start with Windows": installs / enables the background service.
 api.MapGet("/autostart", () => Results.Ok(new { enabled = ServiceInstaller.IsAutoStart() }));
 api.MapPut("/autostart", (AutoStartRequest r) =>

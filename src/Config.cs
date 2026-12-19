@@ -85,6 +85,9 @@ public sealed class AppConfig
     /// <summary>Kraken models we haven't verified are read-only unless this is turned on.</summary>
     public bool AllowUnknownKraken { get; set; } = false;
 
+    /// <summary>Look for a new Freedom Fan build on start and every 6 hours.</summary>
+    public bool AutoCheckUpdates { get; set; } = true;
+
     public Dictionary<string, ChannelConfig> Channels { get; set; } = new();
 }
 

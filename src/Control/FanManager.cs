@@ -97,6 +97,7 @@ public sealed class FanManager : BackgroundService
             _cfg.RampDownPerSec = Math.Clamp(s.RampDownPerSec, 0.5f, 100);
             _cfg.HysteresisC = Math.Clamp(s.HysteresisC, 0, 10);
             _cfg.AllowUnknownKraken = s.AllowUnknownKraken;
+            _cfg.AutoCheckUpdates = s.AutoCheckUpdates;
             ConfigStore.Save(_cfg);
         }
     }

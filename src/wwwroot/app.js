@@ -270,6 +270,39 @@ dlg.addEventListener("close", async () => {
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
+// ---------- updates ----------
+let pageBuild = null, applying = false;
+function showUpdate(u) {
+  if (pageBuild === null) pageBuild = u.currentBuild;
+  else if (u.currentBuild !== pageBuild) { location.reload(); return; }   // new version is running
+  $("#versionNote").textContent = `You have ${u.current}.` +
+    (u.error ? " " + u.error : u.available ? ` ${u.latest} is available.` : u.checkedAt ? " You're up to date." : "");
+  const bar = $("#updateBar");
+  bar.hidden = !(u.available || u.busy || (applying && u.error));
+  $("#updateText").textContent = u.busy ? (u.status || "Updating…")
+    : u.error && applying ? u.error
+    : `Freedom Fan ${u.latest} is available (you have ${u.current}).`;
+  $("#updateNow").hidden = u.busy;
+  if (!u.busy) applying = false;
+}
+async function pollUpdate() {
+  try { showUpdate(await (await fetch("/api/update")).json()); } catch { }
+}
+$("#updateNow").onclick = async () => {
+  applying = true;
+  $("#updateNow").hidden = true; $("#updateText").textContent = "Starting update…";
+  await send("POST", "/api/update/apply").catch(console.error);
+};
+$("#checkNow").onclick = async () => {
+  $("#versionNote").textContent = "Checking…";
+  try {
+    const r = await fetch("/api/update/check", { method: "POST", headers: { "X-FanPilot": "1" } });
+    showUpdate(await r.json());
+  } catch (e) { $("#versionNote").textContent = "Couldn't check: " + e.message; }
+};
+setInterval(pollUpdate, 3000);
+pollUpdate();
+
 connect();
 refreshCharts();
 setInterval(() => refreshCharts(), 5000);

@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - run: dotnet publish src/FanPilot.csproj -c Release -o dist
+      - run: dotnet publish src/FanPilot.csproj -c Release -o dist -p:Version=0.1.${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: FreedomFan
