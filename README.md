@@ -6,7 +6,7 @@ Freedom Fan: a lightweight, free Windows fan controller for motherboard fans and
 
 ## Download
 
-Get **FreedomFan.exe** from the **[latest release](https://github.com/eacker171-sketch/FreedomFan/releases/latest)**.
+Get **FreedomFan.exe** from the **[latest release](https://github.com/eack171/FreedomFan/releases/latest)**.
 It's one self-contained file: nothing else to install on Windows 10/11 (x64).
 
 1. **If you have an NZXT Kraken, fully close NZXT CAM** (tray icon too). Only one program can drive the Kraken.

@@ -567,7 +567,8 @@ public static class DashboardWindow
                 {
                     // Only Freedom Fan's own GitHub pages, opened in your normal browser.
                     var link = r.GetProperty("url").GetString() ?? "";
-                    if (link.StartsWith("https://github.com/eacker171-sketch/FreedomFan", StringComparison.OrdinalIgnoreCase))
+                    const string Home = "https://github.com/eack171/FreedomFan";
+                    if (link.Equals(Home, StringComparison.OrdinalIgnoreCase) || link.StartsWith(Home + "/", StringComparison.OrdinalIgnoreCase))
                         Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
                     return;
                 }

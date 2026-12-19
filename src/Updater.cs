@@ -18,7 +18,8 @@ namespace FanPilot;
 public sealed class Updater
 {
     // The repo is being renamed FanPilot → FreedomFan; try the new name first, then the old one.
-    static readonly string[] Repos = { "eacker171-sketch/FreedomFan", "eacker171-sketch/FanPilot" };
+    // Only the current account: an old, given-up account name could be claimed by someone else.
+    static readonly string[] Repos = { "eack171/FreedomFan" };
     const string AssetName = "FreedomFan.exe";
     static readonly HttpClient Http = CreateClient();
 

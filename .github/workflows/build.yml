@@ -1,5 +1,5 @@
 # Every push to main builds FreedomFan.exe on Windows and publishes it as the
-# "latest" release: https://github.com/eacker171-sketch/FreedomFan/releases/latest
+# "latest" release: https://github.com/eack171/FreedomFan/releases/latest
 name: Build FreedomFan.exe
 on:
   push:
