@@ -2,10 +2,7 @@
 
 *by Eack171*
 
-A lightweight fan controller for Windows. It runs your motherboard's fan headers and, if you have one,
-an NZXT Kraken (pump, radiator fans and its screen), with an Auto mode that learns how your PC behaves.
-Everything stays on your PC: the control panel talks to the fan service over 127.0.0.1, which nothing
-outside your computer can reach.
+Freedom Fan: a lightweight, free Windows fan controller for motherboard fans and NZXT Kraken coolers. Learning Auto mode, custom curves, profiles, schedules, fan health and Kraken screen control. Made with AI for personal use.
 
 ## Download
 
