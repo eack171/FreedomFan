@@ -20,6 +20,7 @@ def git(*args):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")   # Windows' console encoding can't print arrows etc.
     n = int(sys.argv[1])
     notes = "--notes" in sys.argv[2:]
     tags = sorted((t for t in git("tag", "--list", "build-*").split() if re.fullmatch(r"build-\d+", t)),

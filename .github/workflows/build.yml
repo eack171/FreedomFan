@@ -16,6 +16,8 @@ jobs:
           fetch-depth: 0        # full history + tags, for the changelog
       - name: Changelog (built into the exe, and this release's notes)
         shell: bash
+        env:
+          PYTHONUTF8: "1"
         run: |
           python .github/changelog.py ${{ github.run_number }} > src/wwwroot/changelog.json
           python .github/changelog.py ${{ github.run_number }} --notes > release-notes.md
