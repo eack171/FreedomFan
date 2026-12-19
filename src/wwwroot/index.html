@@ -81,16 +81,16 @@
 
   <dialog id="settings">
     <form method="dialog" id="settingsForm">
-      <h2>Settings</h2>
+      <div class="dlg-head"><h2>Settings</h2><span id="saveStatus" class="note"></span></div>
       <fieldset class="setpoints">
         <legend>Auto setpoints</legend>
         <div class="sp-head"><span></span><span>Idle (°C)</span><span>Max (°C)</span></div>
         <div class="sp-row"><span>CPU</span><input type="number" data-sp="cpu.idleC" step="1"><input type="number" data-sp="cpu.maxC" step="1"></div>
-        <div class="sp-row"><span>GPU</span><input type="number" data-sp="gpu.idleC" step="1"><input type="number" data-sp="gpu.maxC" step="1"></div>
         <div class="sp-row"><span>Liquid</span><input type="number" data-sp="liquid.idleC" step="0.5"><input type="number" data-sp="liquid.maxC" step="0.5"></div>
         <div class="sp-row"><span>Other</span><input type="number" data-sp="other.idleC" step="1"><input type="number" data-sp="other.maxC" step="1"></div>
         <p class="note">At or below <b>Idle</b>, Auto keeps a fan at its minimum. It speeds up as temps climb and hits 100% at <b>Max</b>.
-          Safety still applies: any sensor <span id="marginNote">5</span> °C above its Max forces every fan to 100%.</p>
+          Safety still applies: a CPU or liquid sensor <span id="marginNote">5</span> °C above its Max forces every fan to 100%.
+          GPU fans are left to AMD's driver.</p>
       </fieldset>
       <fieldset>
         <legend>Smoothness</legend>
@@ -126,8 +126,7 @@
       </fieldset>
       <p class="note about">Freedom Fan by Eack171</p>
       <div class="actions">
-        <button value="cancel" class="ghost">Cancel</button>
-        <button value="save" id="saveSettings">Save</button>
+        <button value="done" id="settingsDone">Done</button>
       </div>
     </form>
   </dialog>

@@ -64,6 +64,14 @@ public enum ScreenMode
     Image
 }
 
+public sealed class FanSummary
+{
+    public string Fan { get; set; } = "";
+    public string Mode { get; set; } = "";
+    public string Follows { get; set; } = "";
+    public string? FollowsSensorId { get; set; }
+}
+
 public sealed class ScreenConfig
 {
     public ScreenMode Mode { get; set; } = ScreenMode.Liquid;
@@ -87,10 +95,18 @@ public sealed class Setpoint
 
 public sealed class AppConfig
 {
+    /// <summary>Bumped when defaults change, so older config files can be brought up to date once.</summary>
+    public int ConfigVersion { get; set; } = 2;
+
+    /// <summary>Written into backups only: a readable list of which sensor each fan follows.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<FanSummary>? FanSummary { get; set; }
+
     public int PollMs { get; set; } = 1000;
 
     // Auto setpoints by sensor type. Fans sit at minimum at/below Idle and scale up to 100% at Max.
-    public Setpoint Cpu { get; set; } = new() { IdleC = 50, MaxC = 85 };
+    public Setpoint Cpu { get; set; } = new() { IdleC = 50, MaxC = 75 };
+    /// <summary>Only used if you point a fan at a GPU sensor. GPU fans themselves are left to the graphics driver.</summary>
     public Setpoint Gpu { get; set; } = new() { IdleC = 50, MaxC = 80 };
     public Setpoint Liquid { get; set; } = new() { IdleC = 30, MaxC = 42 };
     /// <summary>Used when a fan follows some other sensor (board, SSD...).</summary>
@@ -151,7 +167,17 @@ public static class ConfigStore
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), Json) ?? new AppConfig();
+            {
+                var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), Json) ?? new AppConfig();
+                if (!File.ReadAllText(FilePath).Contains("\"ConfigVersion\""))
+                {
+                    // v1 → v2: CPU Max default went from 85 °C to 75 °C.
+                    if (cfg.Cpu.MaxC == 85) cfg.Cpu.MaxC = 75;
+                    cfg.ConfigVersion = 2;
+                    try { Save(cfg); } catch { }
+                }
+                return cfg;
+            }
         }
         catch
         {

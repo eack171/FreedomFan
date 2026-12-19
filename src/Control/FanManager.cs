@@ -104,6 +104,82 @@ public sealed class FanManager : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Saves just the settings that changed (each Settings field saves on its own). Accepts e.g.
+    /// { "pollMs": 1000 } or { "cpu": { "maxC": 75 } }. Returns false for an unknown key.
+    /// </summary>
+    public string? PatchSettings(JsonElement patch)
+    {
+        lock (_lock)
+        {
+            foreach (var p in patch.EnumerateObject())
+            {
+                var v = p.Value;
+                switch (p.Name.ToLowerInvariant())
+                {
+                    case "pollms": _cfg.PollMs = Math.Clamp(v.GetInt32(), 500, 5000); break;
+                    case "rampuppersec": _cfg.RampUpPerSec = Math.Clamp(v.GetSingle(), 1, 100); break;
+                    case "rampdownpersec": _cfg.RampDownPerSec = Math.Clamp(v.GetSingle(), 0.5f, 100); break;
+                    case "hysteresisc": _cfg.HysteresisC = Math.Clamp(v.GetSingle(), 0, 10); break;
+                    case "allowunknownkraken": _cfg.AllowUnknownKraken = v.GetBoolean(); break;
+                    case "autocheckupdates": _cfg.AutoCheckUpdates = v.GetBoolean(); break;
+                    case "minimizetotray": _cfg.MinimizeToTray = v.GetBoolean(); break;
+                    case "traysensorid":
+                        var t = v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                        _cfg.TraySensorId = string.IsNullOrEmpty(t) ? null : t; break;
+                    case "cpu": _cfg.Cpu = MergeSetpoint(_cfg.Cpu, v, 30, 95); break;
+                    case "gpu": _cfg.Gpu = MergeSetpoint(_cfg.Gpu, v, 30, 95); break;
+                    case "liquid": _cfg.Liquid = MergeSetpoint(_cfg.Liquid, v, 25, 50); break;
+                    case "other": _cfg.Other = MergeSetpoint(_cfg.Other, v, 25, 95); break;
+                    default: return $"Unknown setting '{p.Name}'.";
+                }
+            }
+            foreach (var r in _rt.Values) r.AutoTarget = -1;
+            ConfigStore.Save(_cfg);
+            return null;
+        }
+    }
+
+    static Setpoint MergeSetpoint(Setpoint cur, JsonElement v, float lo, float hi)
+    {
+        var sp = new Setpoint { IdleC = cur.IdleC, MaxC = cur.MaxC };
+        foreach (var p in v.EnumerateObject())
+        {
+            if (p.Name.Equals("idleC", StringComparison.OrdinalIgnoreCase)) sp.IdleC = p.Value.GetSingle();
+            if (p.Name.Equals("maxC", StringComparison.OrdinalIgnoreCase)) sp.MaxC = p.Value.GetSingle();
+        }
+        return Clean(sp, lo, hi);
+    }
+
+    /// <summary>
+    /// The backup file: full settings, with every fan's temperature source written out explicitly
+    /// (even ones on "Default") plus a readable summary of who follows what.
+    /// </summary>
+    public AppConfig ExportConfig()
+    {
+        lock (_lock)
+        {
+            var copy = JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(_cfg))!;
+            var sensors = AllSensors().ToList();
+            copy.FanSummary = new();
+            foreach (var ch in AllChannels())
+            {
+                if (!copy.Channels.TryGetValue(ch.Id, out var cc)) continue;
+                var src = cc.SourceSensorId ?? DefaultSource(ch, sensors);
+                cc.SourceSensorId = src;
+                var sensor = sensors.FirstOrDefault(s => s.Id == src);
+                copy.FanSummary.Add(new FanSummary
+                {
+                    Fan = Name(ch),
+                    Mode = cc.Mode.ToString(),
+                    Follows = sensor != null ? SensorName(sensor) : "(none)",
+                    FollowsSensorId = src,
+                });
+            }
+            return copy;
+        }
+    }
+
     static Setpoint Clean(Setpoint? sp, float lo, float hi)
     {
         sp ??= new Setpoint { IdleC = lo, MaxC = hi };
@@ -153,6 +229,7 @@ public sealed class FanManager : BackgroundService
         UpdateSettings(incoming);
         lock (_lock)
         {
+            if (incoming.Screen != null) _cfg.Screen = incoming.Screen;
             foreach (var (id, c) in incoming.Channels)
                 _cfg.Channels[id] = c;
             foreach (var (id, n) in incoming.SensorNames ?? new())
@@ -335,7 +412,7 @@ public sealed class FanManager : BackgroundService
         foreach (var s in sensors)
         {
             if (s.ValueC is not float v) continue;
-            if (s.Kind == SensorKind.Other) continue;
+            if (s.Kind is SensorKind.Other or SensorKind.Gpu) continue;   // GPU cooling is the graphics driver's job
             float limit = SetpointFor(s.Kind).MaxC + _cfg.EmergencyMarginC;
             if (v >= limit) { critical = true; alerts.Add($"{SensorName(s)} at {v:0.0} °C, {_cfg.EmergencyMarginC:0} °C over its Max setpoint: all fans forced to 100%."); }
         }

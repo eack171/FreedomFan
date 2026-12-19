@@ -244,10 +244,13 @@ $("#openSettings").onclick = async () => {
   $("#traySelect").value = cfg.traySensorId ?? cfg.TraySensorId ?? "";
   $("#sensorNames").innerHTML = ordered.map(x =>
     `<label><span>${esc(x.defaultName)}</span><input data-sensor="${esc(x.id)}" value="${x.name !== x.defaultName ? esc(x.name) : ""}" placeholder="${esc(x.defaultName)}"></label>`).join("");
-  $("#sensorNames").querySelectorAll("input").forEach(inp => inp.onchange = () =>
-    send("PUT", "/api/sensor", { id: inp.dataset.sensor, name: inp.value }).catch(console.error));
+  $("#sensorNames").querySelectorAll("input").forEach(inp => inp.onchange = async (ev) => {
+    ev.stopPropagation();
+    try { await send("PUT", "/api/sensor", { id: inp.dataset.sensor, name: inp.value }); saveStatus("Saved ✓", "ok"); }
+    catch (err) { saveStatus("Not saved: " + err.message, "bad"); }
+  });
   try { $("#autoStart").checked = (await (await fetch("/api/autostart")).json()).enabled; } catch { }
-  $("#autoStart").dataset.was = $("#autoStart").checked;
+  saveStatus("Changes save automatically");
   for (const el of form.elements) {
     if (!el.name) continue;
     if (el.id === "traySelect") continue;
@@ -255,32 +258,48 @@ $("#openSettings").onclick = async () => {
   }
   dlg.showModal();
 };
-dlg.addEventListener("close", async () => {
-  if (dlg.returnValue !== "save") return;
-  const body = { ...lastCfg };
-  for (const el of form.elements) {
-    if (!el.name) continue;
-    body[el.name] = el.type === "checkbox" ? el.checked : el.tagName === "SELECT" ? el.value : +el.value;
-  }
-  form.querySelectorAll("[data-sp]").forEach(el => {
+// Every Settings field saves the moment it changes (no Save button to forget).
+function saveStatus(text, cls) {
+  const el = $("#saveStatus"); el.textContent = text; el.className = "note " + (cls || "");
+}
+async function patchSetting(obj) {
+  saveStatus("Saving…");
+  try {
+    const r = await fetch("/api/settings/patch", { method: "POST", headers: { "Content-Type": "application/json", "X-FanPilot": "1" }, body: JSON.stringify(obj) });
+    if (!r.ok) throw new Error(await r.text() || r.status);
+    lastCfg = await r.json();
+    saveStatus("Saved ✓", "ok");
+    window.chrome?.webview?.postMessage({ type: "settingsChanged" });
+    // the server may have adjusted the value (e.g. kept Max above Idle): show what was stored
+    form.querySelectorAll("[data-sp]").forEach(el => { if (document.activeElement !== el) el.value = getPath(lastCfg, el.dataset.sp); });
+  } catch (e) { saveStatus("Not saved: " + e.message, "bad"); }
+}
+form.addEventListener("change", async (e) => {
+  const el = e.target;
+  if (el.dataset.sp) {
     const [k, f] = el.dataset.sp.split(".");
-    body[k] = { ...body[k], [f]: +el.value };
-  });
-  await send("PUT", "/api/settings", body).catch(err => alert("Couldn't save: " + err.message));
-  window.chrome?.webview?.postMessage({ type: "settingsChanged" });
-  const auto = $("#autoStart").checked;
-  if (String(auto) !== $("#autoStart").dataset.was) {
-    try {
-      const r = await fetch("/api/autostart", { method: "PUT", headers: { "Content-Type": "application/json", "X-FanPilot": "1" }, body: JSON.stringify({ enabled: auto }) });
-      if (!r.ok) throw new Error((await r.json()).detail || r.status);
-      const res = await r.json();
-      window.chrome?.webview?.postMessage({ type: "autostart", enabled: auto });
-      alert(auto
-        ? "Freedom Fan will now start with Windows." + (res.handover ? " It's switching to background mode; the panel reconnects in a few seconds." : "")
-        : "Freedom Fan won't start with Windows anymore. It keeps running until you shut down.");
-    } catch (e) { alert("Couldn't change Start with Windows: " + e.message); }
+    if (el.value === "") return;
+    return patchSetting({ [k]: { [f]: +el.value } });
   }
+  if (el.id === "autoStart") return setAutoStart(el.checked);
+  if (!el.name) return;   // sensor names / file inputs save themselves
+  const v = el.type === "checkbox" ? el.checked : el.tagName === "SELECT" ? el.value : +el.value;
+  if (el.type === "number" && el.value === "") return;
+  patchSetting({ [el.name]: v });
 });
+async function setAutoStart(auto) {
+  saveStatus("Saving…");
+  try {
+    const r = await fetch("/api/autostart", { method: "PUT", headers: { "Content-Type": "application/json", "X-FanPilot": "1" }, body: JSON.stringify({ enabled: auto }) });
+    if (!r.ok) throw new Error(await r.text() || r.status);
+    const res = await r.json();
+    window.chrome?.webview?.postMessage({ type: "autostart", enabled: auto });
+    saveStatus("Saved ✓", "ok");
+    alert(auto
+      ? "Freedom Fan will now start with Windows." + (res.handover ? " It's switching to background mode; the panel reconnects in a few seconds." : "")
+      : "Freedom Fan won't start with Windows anymore. It keeps running until you shut down.");
+  } catch (e) { saveStatus("Not saved: " + e.message, "bad"); $("#autoStart").checked = !auto; }
+}
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 

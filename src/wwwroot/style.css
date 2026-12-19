@@ -120,3 +120,5 @@ button.linkish { background: none; border: 0; color: var(--accent); padding: 0; 
 .screen-controls .seg { flex-wrap: wrap; }
 .screen-controls select { flex: 0 1 260px; }
 .screen-controls input[type=range] { flex: 0 1 260px; }
+.dlg-head { display: flex; align-items: baseline; justify-content: space-between; }
+#saveStatus.ok { color: var(--ok); } #saveStatus.bad { color: var(--bad); }

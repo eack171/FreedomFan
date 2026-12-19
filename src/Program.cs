@@ -111,6 +111,16 @@ api.MapGet("/state", (FanManager m) => m.State is { } s ? Results.Ok(s) : Result
 api.MapGet("/history", (FanManager m, int? range) => Results.Ok(m.History.Query(Math.Clamp(range ?? 600, 60, 86400))));
 api.MapGet("/config", (FanManager m) => Results.Ok(m.GetConfig()));
 api.MapPut("/settings", (FanManager m, AppConfig s) => { m.UpdateSettings(s); return Results.NoContent(); });
+api.MapPost("/settings/patch", async (HttpContext ctx, FanManager m) =>
+{
+    try
+    {
+        using var doc = await JsonDocument.ParseAsync(ctx.Request.Body);
+        var err = m.PatchSettings(doc.RootElement);
+        return err == null ? Results.Ok(m.GetConfig()) : Fail("Save setting", err);
+    }
+    catch (Exception ex) { return Fail("Save setting", ex); }
+});
 api.MapPut("/channel", (FanManager m, ChannelPatch p) => m.PatchChannel(p) ? Results.NoContent() : Results.NotFound());
 api.MapPost("/calibrate", (FanManager m, string? id) => Results.Ok(new { queued = m.StartCalibration(string.IsNullOrEmpty(id) ? null : id) }));
 api.MapPost("/calibrate/cancel", (FanManager m) => { m.CancelCalibration(); return Results.NoContent(); });
@@ -185,7 +195,7 @@ api.MapPost("/update/upload", async (HttpContext ctx, Updater u) =>
 api.MapGet("/errors", () => Results.Text(ErrorLog.Recent()));
 api.MapGet("/config/export", (FanManager m) =>
 {
-    var json = JsonSerializer.SerializeToUtf8Bytes(m.GetConfig(), new JsonSerializerOptions { WriteIndented = true });
+    var json = JsonSerializer.SerializeToUtf8Bytes(m.ExportConfig(), new JsonSerializerOptions { WriteIndented = true });
     return Results.File(json, "application/json", $"FreedomFan-settings-{DateTime.Now:yyyy-MM-dd}.json");
 });
 api.MapPost("/config/import", async (HttpContext ctx, FanManager m) =>
