@@ -99,6 +99,7 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   - **Betsy Ross** (13-star circle, colonial colours)
   - **Don't Tread on Me** (Gadsden yellow with the rattlesnake and motto)
   - **Trump Gold** (black and gold everywhere, including graphs and the tray icon)
+  - **America 250th** (stars and stripes with a gold 250 medallion and 1776–2026, gold accents)
   - **Plain**
 - **Full editing:** change any of 14 colours (background, panels, text, accent, status colours, flag
   colours) with live colour pickers, and pick the top-bar style separately. Any change becomes your own

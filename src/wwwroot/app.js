@@ -27,6 +27,9 @@ const THEMES = {
   gold: { header: "gold", colors: { bg: "#0b0a07", panel: "#15120a", panel2: "#1f1a0e", line: "#3d3216", text: "#f6ecd0", muted: "#b8a676",
     accent: "#d4af37", onAccent: "#1a1405", ok: "#e8c75a", warn: "#ffb347", bad: "#ff6b5d", flagRed: "#d4af37", flagWhite: "#f9e79f", flagBlue: "#0b0a07" },
     chart: ["#d4af37", "#f9e79f", "#b8860b", "#ffd700", "#e6be8a", "#c5a253", "#fff1b8", "#a67c1a"] },
+  a250: { header: "a250", colors: { bg: "#0c1220", panel: "#131b2e", panel2: "#1a2440", line: "#2a3658", text: "#eef1f8", muted: "#9aa6c2",
+    accent: "#e2b93b", onAccent: "#16110a", ok: "#4ade80", warn: "#ffb347", bad: "#ff5d5d", flagRed: "#bf0a30", flagWhite: "#ffffff", flagBlue: "#002868" },
+    chart: ["#e2b93b", "#ff4d6d", "#5b8def", "#ffffff", "#7dd3fc", "#f2c300", "#c084fc", "#4ade80"] },
   plain: { header: "plain", colors: null, chart: null },
 };
 let theme = { preset: "freedom", header: "stars", colors: {} };

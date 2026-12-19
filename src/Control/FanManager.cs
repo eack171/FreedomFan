@@ -174,9 +174,9 @@ public sealed class FanManager : BackgroundService
         foreach (var p in v.EnumerateObject())
         {
             if (p.Name.Equals("preset", StringComparison.OrdinalIgnoreCase) && p.Value.GetString() is { } pr &&
-                pr is "freedom" or "betsy" or "gadsden" or "gold" or "plain" or "custom") t.Preset = pr;
+                pr is "freedom" or "betsy" or "gadsden" or "gold" or "a250" or "plain" or "custom") t.Preset = pr;
             if (p.Name.Equals("header", StringComparison.OrdinalIgnoreCase) && p.Value.GetString() is { } hd &&
-                hd is "stars" or "betsy" or "gadsden" or "gold" or "plain") t.Header = hd;
+                hd is "stars" or "betsy" or "gadsden" or "gold" or "a250" or "plain") t.Header = hd;
             if (p.Name.Equals("colors", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.Object)
                 foreach (var c in p.Value.EnumerateObject())
                     if (ThemeColorNames.Contains(c.Name) && c.Value.GetString() is { } hex && HexColor.IsMatch(hex))
