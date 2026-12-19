@@ -32,27 +32,61 @@ const THEMES = {
     chart: ["#e2b93b", "#ff4d6d", "#5b8def", "#ffffff", "#7dd3fc", "#f2c300", "#c084fc", "#4ade80"] },
   plain: { header: "plain", colors: null, chart: null },
 };
-let theme = { preset: "freedom", header: "stars", colors: {} };
-function themeColors(t) { return { ...(THEMES[t.preset]?.colors || THEMES.freedom.colors), ...t.colors }; }
+// Built-in themes are locked; your own presets ("custom:Name") can be edited, renamed and deleted.
+const BUILT_IN = ["freedom", "betsy", "gadsden", "gold", "a250", "plain"];
+const BUILT_IN_NAMES = { freedom: "Freedom (stars and stripes)", betsy: "Betsy Ross", gadsden: "Don't Tread on Me",
+  gold: "Trump Gold", a250: "America 250th (1776–2026)", plain: "Plain" };
+const HEADER_CHART = { stars: "freedom", betsy: "betsy", gadsden: "gadsden", gold: "gold", a250: "a250", plain: "freedom" };
+let theme = { preset: "freedom", header: "stars", customPresets: [] };
+const isCustom = (id) => typeof id === "string" && id.startsWith("custom:");
+const customOf = (t, id) => (t.customPresets || []).find(p => "custom:" + p.name === id);
+function themeColors(t) {
+  const c = isCustom(t.preset) ? customOf(t, t.preset) : null;
+  return { ...THEMES.freedom.colors, ...(c ? c.colors : THEMES[t.preset]?.colors || {}) };
+}
+function themeHeader(t) {
+  const c = isCustom(t.preset) ? customOf(t, t.preset) : null;
+  return c ? c.header : THEMES[t.preset]?.header || "stars";
+}
 function applyTheme(t) {
-  theme = { preset: t.preset || "freedom", header: t.header || THEMES[t.preset]?.header || "stars", colors: t.colors || {} };
+  theme = { preset: t.preset || "freedom", customPresets: t.customPresets || [] };
+  // older settings: a single edited "custom" theme becomes a preset called "My theme"
+  if (t.preset === "custom" && t.colors && Object.keys(t.colors).length) {
+    theme.customPresets = [...theme.customPresets.filter(p => p.name !== "My theme"), { name: "My theme", header: t.header || "stars", colors: t.colors }];
+    theme.preset = "custom:My theme";
+  }
+  if (isCustom(theme.preset) && !customOf(theme, theme.preset)) theme.preset = "freedom";
+  if (!isCustom(theme.preset) && !BUILT_IN.includes(theme.preset)) theme.preset = "freedom";
+  theme.header = themeHeader(theme);
   const cols = themeColors(theme);
   for (const [k, v] of Object.entries(cols)) document.documentElement.style.setProperty(CSS_VAR[k] || "--" + k, v);
   document.body.dataset.header = theme.header;
-  const chart = THEMES[theme.preset]?.chart || THEMES.freedom.chart;
+  const flag = $("#hdrFlag");
+  flag.hidden = theme.header === "plain";
+  if (theme.header !== "plain") flag.src = `flags/${theme.header}.svg`;
+  const chart = THEMES[isCustom(theme.preset) ? HEADER_CHART[theme.header] : theme.preset]?.chart || THEMES.freedom.chart;
   if (chart.join() !== COLORS.join()) { COLORS = chart; for (const id in charts) { charts[id].u.destroy(); delete charts[id]; } if (typeof refreshCharts === "function") refreshCharts(); }
 }
 let themeSaveTimer = null;
 function saveTheme() {
   clearTimeout(themeSaveTimer);
-  themeSaveTimer = setTimeout(() => patchSetting({ theme }), 400);
+  themeSaveTimer = setTimeout(() => patchSetting({ theme: { preset: theme.preset, header: theme.header, customPresets: theme.customPresets } }), 400);
 }
 function renderThemeEditor() {
-  $("#themePreset").value = theme.preset;
+  const sel = $("#themePreset");
+  sel.innerHTML = `<optgroup label="Built-in (locked)">${BUILT_IN.map(k => `<option value="${k}">${BUILT_IN_NAMES[k]}</option>`).join("")}</optgroup>` +
+    (theme.customPresets.length ? `<optgroup label="My presets">${theme.customPresets.map(p => `<option value="${esc("custom:" + p.name)}">${esc(p.name)}</option>`).join("")}</optgroup>` : "");
+  sel.value = theme.preset;
+  const editable = isCustom(theme.preset);
   $("#themeHeader").value = theme.header;
+  $("#themeHeader").disabled = !editable;
   const cols = themeColors(theme);
   $("#themeColors").innerHTML = THEME_COLORS.map(([k, label]) =>
-    `<label>${label}<input type="color" data-theme-color="${k}" value="${cols[k]}"></label>`).join("");
+    `<label>${label}<input type="color" data-theme-color="${k}" value="${cols[k]}" ${editable ? "" : "disabled"}></label>`).join("");
+  $("#themeRename").hidden = $("#themeDelete").hidden = !editable;
+  $("#themeLockNote").textContent = editable
+    ? "Your preset: every change shows straight away and is saved."
+    : "Built-in themes are locked. Use “New preset from this” to make your own copy you can change.";
 }
 const $ = (s, el = document) => el.querySelector(s);
 let state = null, range = 600, sensorNames = {}, channelNames = {};
@@ -322,9 +356,32 @@ document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => {
 });
 
 $("#toggleUnused").onclick = () => { showUnused = !showUnused; if (state) render(state); };
-$("#themeReset").onclick = () => {
-  const preset = theme.preset === "custom" ? "freedom" : theme.preset;
-  applyTheme({ preset, header: THEMES[preset].header, colors: {} }); renderThemeEditor(); saveTheme();
+function askPresetName(start) {
+  for (;;) {
+    const n = (prompt("Name for the preset:", start) || "").trim().slice(0, 30);
+    if (!n) return null;
+    if (BUILT_IN_NAMES[n] || theme.customPresets.some(p => p.name === n)) { alert("There's already a theme with that name."); start = n; continue; }
+    return n;
+  }
+}
+$("#themeNew").onclick = () => {
+  const base = isCustom(theme.preset) ? theme.preset.slice(7) : BUILT_IN_NAMES[theme.preset];
+  const name = askPresetName(base + " (mine)");
+  if (!name) return;
+  theme.customPresets = [...theme.customPresets, { name, header: theme.header, colors: { ...themeColors(theme) } }];
+  applyTheme({ ...theme, preset: "custom:" + name }); renderThemeEditor(); saveTheme();
+};
+$("#themeRename").onclick = () => {
+  const p = customOf(theme, theme.preset); if (!p) return;
+  const name = askPresetName(p.name); if (!name || name === p.name) return;
+  p.name = name;
+  applyTheme({ ...theme, preset: "custom:" + name }); renderThemeEditor(); saveTheme();
+};
+$("#themeDelete").onclick = () => {
+  const p = customOf(theme, theme.preset); if (!p) return;
+  if (!confirm(`Delete the preset “${p.name}”?`)) return;
+  theme.customPresets = theme.customPresets.filter(x => x !== p);
+  applyTheme({ ...theme, preset: "freedom" }); renderThemeEditor(); saveTheme();
 };
 $("#calAll").onclick = () => {
   if (confirm("Calibrate every fan? Each one is run to 100%, slowed until it stops, then restarted. " +
@@ -392,18 +449,19 @@ async function patchSetting(obj) {
 form.addEventListener("input", (e) => {
   const k = e.target.dataset?.themeColor;
   if (!k) return;
-  theme.colors = { ...theme.colors, [k]: e.target.value };
-  if (theme.preset !== "custom") { theme.colors = { ...themeColors(theme) }; theme.preset = "custom"; $("#themePreset").value = "custom"; }
+  const p = customOf(theme, theme.preset);
+  if (!p) return;                       // built-in themes are locked
+  p.colors = { ...p.colors, [k]: e.target.value };
   applyTheme(theme); saveTheme();
 });
 form.addEventListener("change", async (e) => {
   const el = e.target;
   if (el.dataset?.themeColor) return;
-  if (el.id === "themePreset") {
-    const t = THEMES[el.value]; if (!t) return;
-    applyTheme({ preset: el.value, header: t.header, colors: {} }); renderThemeEditor(); saveTheme(); return;
+  if (el.id === "themePreset") { applyTheme({ ...theme, preset: el.value }); renderThemeEditor(); saveTheme(); return; }
+  if (el.id === "themeHeader") {
+    const p = customOf(theme, theme.preset); if (!p) return;
+    p.header = el.value; applyTheme(theme); saveTheme(); return;
   }
-  if (el.id === "themeHeader") { theme.header = el.value; applyTheme(theme); saveTheme(); return; }
   if (el.dataset.sp) {
     const [k, f] = el.dataset.sp.split(".");
     if (el.value === "") return;

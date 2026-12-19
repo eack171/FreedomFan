@@ -101,9 +101,11 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   - **Trump Gold** (black and gold everywhere, including graphs and the tray icon)
   - **America 250th** (stars and stripes with a gold 250 medallion and 1776–2026, gold accents)
   - **Plain**
-- **Full editing:** change any of 14 colours (background, panels, text, accent, status colours, flag
-  colours) with live colour pickers, and pick the top-bar style separately. Any change becomes your own
-  *Custom* theme; *Reset colours* goes back to the preset.
+- **Top bar:** the Freedom Fan name sits on its own, next to a realistic waving flag on a pole (correct
+  proportions, all 50 stars, Betsy Ross circle, detailed Gadsden rattlesnake), with a thin red-white-blue
+  line under the bar.
+- **Built-in themes are locked.** *New preset from this…* makes your own copy, which you can fully edit
+  (14 colour pickers plus the top-bar style), rename or delete. Up to 20 of your own presets.
 
 ### Control panel
 - An American-flag top bar and your key temperatures always on show, then three tabs:

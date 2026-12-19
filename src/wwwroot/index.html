@@ -14,33 +14,10 @@
       <div class="brand"><img src="icon.png" alt="" width="26" height="26">Freedom <span id="fanEgg">Fan</span></div>
       <div id="status" class="pill" hidden></div>
     </div>
+    <img class="hdr-flag" id="hdrFlag" src="flags/stars.svg" alt="" draggable="false">
     <div class="hdr-art a250">
       <div class="medal"><span class="m-star">★</span><b>250</b><span class="m-star">★</span></div>
       <div class="years"><b>1776 – 2026</b><span>America's 250th</span></div>
-    </div>
-    <div class="hdr-art gadsden">
-      <svg viewBox="0 0 96 64" width="84" height="56" aria-hidden="true">
-        <g fill="none" stroke-linecap="round">
-          <g stroke="#1d2a0c" stroke-width="10">
-            <ellipse cx="44" cy="52" rx="30" ry="7"/><ellipse cx="46" cy="42" rx="25" ry="6"/><ellipse cx="48" cy="33" rx="19" ry="5"/>
-            <path d="M66 31 C 78 24, 68 12, 80 8"/>
-          </g>
-          <g stroke="#6b8f2a" stroke-width="6">
-            <ellipse cx="44" cy="52" rx="30" ry="7"/><ellipse cx="46" cy="42" rx="25" ry="6"/><ellipse cx="48" cy="33" rx="19" ry="5"/>
-            <path d="M66 31 C 78 24, 68 12, 80 8"/>
-          </g>
-          <g stroke="#a9c25a" stroke-width="1.4" stroke-dasharray="2 4">
-            <ellipse cx="44" cy="52" rx="30" ry="7"/><ellipse cx="46" cy="42" rx="25" ry="6"/><ellipse cx="48" cy="33" rx="19" ry="5"/>
-          </g>
-          <path d="M89 7 l5 -2 M89 7 l5 2" stroke="#c0392b" stroke-width="1.5"/>
-        </g>
-        <ellipse cx="83" cy="7" rx="7" ry="4.5" fill="#6b8f2a" stroke="#1d2a0c" stroke-width="1.6"/>
-        <circle cx="85" cy="5.5" r="1.2" fill="#1d2a0c"/>
-        <g fill="#e8d7a0" stroke="#5a4a1e" stroke-width="1">
-          <ellipse cx="12" cy="52" rx="3.2" ry="2.6"/><ellipse cx="7.5" cy="51" rx="2.8" ry="2.3"/><ellipse cx="3.8" cy="50" rx="2.3" ry="1.9"/>
-        </g>
-      </svg>
-      <span>DONT TREAD ON ME</span>
     </div>
     <div class="spacer"></div>
     <button class="ghost" id="calAll" title="Measure every fan's RPM range and lowest safe speed (about a minute per fan)">Calibrate all</button>
@@ -181,22 +158,18 @@
       </fieldset>
       <fieldset>
         <legend>Appearance</legend>
-        <label>Theme <select id="themePreset">
-          <option value="freedom">Freedom (stars and stripes)</option>
-          <option value="betsy">Betsy Ross</option>
-          <option value="gadsden">Don't Tread on Me</option>
-          <option value="gold">Trump Gold</option>
-          <option value="a250">America 250th (1776–2026)</option>
-          <option value="plain">Plain</option>
-          <option value="custom" disabled>Custom</option>
-        </select></label>
+        <label>Theme <select id="themePreset"></select></label>
         <label>Top bar <select id="themeHeader">
           <option value="stars">Stars and stripes</option><option value="betsy">Betsy Ross circle of stars</option>
           <option value="gadsden">Don't Tread on Me</option><option value="gold">Gold</option><option value="a250">America 250th</option><option value="plain">Plain</option>
         </select></label>
         <div class="theme-grid" id="themeColors"></div>
-        <div class="btn-row"><button type="button" class="ghost small" id="themeReset">Reset colours to the theme</button></div>
-        <p class="note">Every change shows straight away and is saved. Changing any colour makes it your own Custom theme.</p>
+        <div class="btn-row">
+          <button type="button" class="ghost small" id="themeNew">New preset from this…</button>
+          <button type="button" class="ghost small" id="themeRename" hidden>Rename…</button>
+          <button type="button" class="ghost small" id="themeDelete" hidden>Delete</button>
+        </div>
+        <p class="note" id="themeLockNote"></p>
       </fieldset>
       <fieldset>
         <legend>Auto mode</legend>

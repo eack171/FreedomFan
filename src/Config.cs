@@ -71,11 +71,20 @@ public enum ScreenMode
 
 public sealed class ThemeConfig
 {
-    /// <summary>freedom, betsy, gadsden, gold, plain or custom.</summary>
+    /// <summary>A built-in theme (freedom, betsy, gadsden, gold, a250, plain) or one of yours: "custom:Name".</summary>
     public string Preset { get; set; } = "freedom";
+    /// <summary>Your own presets. Built-in themes can't be changed.</summary>
+    public List<CustomTheme> CustomPresets { get; set; } = new();
     /// <summary>Top bar: stars, betsy, gadsden, gold or plain.</summary>
     public string Header { get; set; } = "stars";
     /// <summary>Colour overrides by name (e.g. "accent": "#d4af37").</summary>
+    public Dictionary<string, string> Colors { get; set; } = new();
+}
+
+public sealed class CustomTheme
+{
+    public string Name { get; set; } = "";
+    public string Header { get; set; } = "stars";
     public Dictionary<string, string> Colors { get; set; } = new();
 }
 

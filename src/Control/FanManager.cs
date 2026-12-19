@@ -168,20 +168,61 @@ public sealed class FanManager : BackgroundService
         "ok", "warn", "bad", "flagRed", "flagWhite", "flagBlue" };
     static readonly System.Text.RegularExpressions.Regex HexColor = new("^#[0-9a-fA-F]{6}$");
 
+    static readonly string[] BuiltInThemes = { "freedom", "betsy", "gadsden", "gold", "a250", "plain" };
+    static readonly string[] Headers = { "stars", "betsy", "gadsden", "gold", "a250", "plain" };
+
+    static string? CleanName(string? n)
+    {
+        if (n == null) return null;
+        var t = new string(n.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        return t.Length is >= 1 and <= 30 ? t : null;
+    }
+
+    static Dictionary<string, string> CleanColors(JsonElement v)
+    {
+        var d = new Dictionary<string, string>();
+        if (v.ValueKind == JsonValueKind.Object)
+            foreach (var c in v.EnumerateObject())
+                if (ThemeColorNames.Contains(c.Name) && c.Value.ValueKind == JsonValueKind.String &&
+                    c.Value.GetString() is { } hex && HexColor.IsMatch(hex))
+                    d[c.Name] = hex;
+        return d;
+    }
+
     static ThemeConfig ParseTheme(JsonElement v)
     {
         var t = new ThemeConfig();
+        string? preset = null;
         foreach (var p in v.EnumerateObject())
         {
-            if (p.Name.Equals("preset", StringComparison.OrdinalIgnoreCase) && p.Value.GetString() is { } pr &&
-                pr is "freedom" or "betsy" or "gadsden" or "gold" or "a250" or "plain" or "custom") t.Preset = pr;
-            if (p.Name.Equals("header", StringComparison.OrdinalIgnoreCase) && p.Value.GetString() is { } hd &&
-                hd is "stars" or "betsy" or "gadsden" or "gold" or "a250" or "plain") t.Header = hd;
-            if (p.Name.Equals("colors", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.Object)
-                foreach (var c in p.Value.EnumerateObject())
-                    if (ThemeColorNames.Contains(c.Name) && c.Value.GetString() is { } hex && HexColor.IsMatch(hex))
-                        t.Colors[c.Name] = hex;
+            switch (p.Name.ToLowerInvariant())
+            {
+                case "preset": preset = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : null; break;
+                case "header":
+                    if (p.Value.GetString() is { } hd && Headers.Contains(hd)) t.Header = hd;
+                    break;
+                case "custompresets":
+                    if (p.Value.ValueKind != JsonValueKind.Array) break;
+                    foreach (var e in p.Value.EnumerateArray().Take(20))
+                    {
+                        if (e.ValueKind != JsonValueKind.Object) continue;
+                        string? name = null, header = "stars"; Dictionary<string, string> colors = new();
+                        foreach (var f in e.EnumerateObject())
+                        {
+                            if (f.Name.Equals("name", StringComparison.OrdinalIgnoreCase)) name = CleanName(f.Value.GetString());
+                            if (f.Name.Equals("header", StringComparison.OrdinalIgnoreCase) && f.Value.GetString() is { } h && Headers.Contains(h)) header = h;
+                            if (f.Name.Equals("colors", StringComparison.OrdinalIgnoreCase)) colors = CleanColors(f.Value);
+                        }
+                        if (name != null && t.CustomPresets.All(x => x.Name != name))
+                            t.CustomPresets.Add(new CustomTheme { Name = name, Header = header, Colors = colors });
+                    }
+                    break;
+            }
         }
+        // the chosen theme must be a built-in one or one of the presets just saved
+        t.Preset = preset != null && (BuiltInThemes.Contains(preset) ||
+                   (preset.StartsWith("custom:") && t.CustomPresets.Any(x => "custom:" + x.Name == preset)))
+            ? preset : "freedom";
         return t;
     }
 
