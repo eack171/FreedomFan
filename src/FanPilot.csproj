@@ -23,6 +23,7 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>true</TieredPGO>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>FanPilot.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
