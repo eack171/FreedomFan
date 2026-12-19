@@ -276,17 +276,19 @@ public static class DashboardWindow
                 string txt = value is float t ? (t >= 99.5f ? "99" : Math.Round(t).ToString("0")) : "--";
                 using var text = new GraphicsPath();
                 using var fam = new FontFamily("Segoe UI");
-                using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                float em = big ? (txt.Length >= 2 ? 25f : 29f) : (txt.Length >= 2 ? 18f : 21f);
-                var box = big ? new RectangleF(-2, -1, 36, 30) : new RectangleF(0, -1, 32, 26);
-                text.AddString(txt, fam, (int)FontStyle.Bold, em, box, sf);
-                if (big)
+                text.AddString(txt, fam, (int)FontStyle.Bold, 20f, new PointF(0, 0), StringFormat.GenericTypographic);
+
+                // Scale the actual drawn digits to fit their area (whatever the font's real width is).
+                // Big: nearly the whole tile above the thin stripe. Flag: between the stars and the stripes.
+                var area = big ? new RectangleF(1.5f, 2f, 29f, 24.5f) : new RectangleF(3f, 8f, 26f, 14f);
+                var b0 = text.GetBounds();
+                if (b0.Width > 0 && b0.Height > 0)
                 {
-                    // squeeze the digits a little wider-than-tall so two of them fill the width
-                    var bounds = text.GetBounds();
+                    float k = Math.Min(area.Width / b0.Width, area.Height / b0.Height);
                     using var fit = new Matrix();
-                    float sx = Math.Min(1.15f, 30f / Math.Max(1, bounds.Width));
-                    fit.Translate(16, 14); fit.Scale(sx, 1); fit.Translate(-16, -14);
+                    fit.Translate(area.X + area.Width / 2, area.Y + area.Height / 2);
+                    fit.Scale(k, k);
+                    fit.Translate(-(b0.X + b0.Width / 2), -(b0.Y + b0.Height / 2));
                     text.Transform(fit);
                 }
                 using (var outline = new Pen(Color.FromArgb(130, 0, 0, 0), big ? 1.6f : 2.2f) { LineJoin = LineJoin.Round })
