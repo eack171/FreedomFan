@@ -88,6 +88,31 @@ api.MapPut("/channel", (FanManager m, ChannelPatch p) => m.PatchChannel(p) ? Res
 api.MapPost("/calibrate", (FanManager m, string? id) => Results.Ok(new { queued = m.StartCalibration(string.IsNullOrEmpty(id) ? null : id) }));
 api.MapPost("/calibrate/cancel", (FanManager m) => { m.CancelCalibration(); return Results.NoContent(); });
 api.MapGet("/diagnostics", (FanManager m) => Results.Text(m.Diagnostics()));
+// "Start with Windows": installs / enables the background service.
+api.MapGet("/autostart", () => Results.Ok(new { enabled = ServiceInstaller.IsAutoStart() }));
+api.MapPut("/autostart", (AutoStartRequest r) =>
+{
+    try
+    {
+        if (!r.Enabled) { ServiceInstaller.DisableAutoStart(); return Results.Ok(new { enabled = false, handover = false }); }
+        ServiceInstaller.EnableAutoStart();
+        bool handover = !WindowsServiceHelpers.IsWindowsService();
+        if (handover)
+        {
+            // Running from a double-click: hand the fans over to the background service right away.
+            // The window stays open and reconnects to the service by itself.
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(500);
+                await app.StopAsync();
+                try { ServiceInstaller.StartService(); }
+                catch (Exception ex) { DashboardWindow.Message("Couldn't start the background service: " + ex.Message, error: true); }
+            });
+        }
+        return Results.Ok(new { enabled = true, handover });
+    }
+    catch (Exception ex) { return Results.Problem(ex.Message); }
+});
 api.MapPost("/all/{mode}", (FanManager m, FanMode mode) => { m.SetAllModes(mode); return Results.NoContent(); });
 
 // Live updates: pushes the current state once per poll interval.
@@ -135,3 +160,5 @@ else
     DashboardWindow.Run(url);
     app.StopAsync().GetAwaiter().GetResult();
 }
+
+record AutoStartRequest(bool Enabled);

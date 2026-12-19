@@ -65,6 +65,63 @@ public static class ServiceInstaller
         }
     }
 
+    // ---------- "Start with Windows" switch in Settings ----------
+
+    public static bool IsAutoStart()
+    {
+        try
+        {
+            if (!ServiceExists()) return false;
+            using var sc = new ServiceController(Name);
+            return sc.StartType == ServiceStartMode.Automatic;
+        }
+        catch { return false; }
+    }
+
+    static bool IsRunning()
+    {
+        if (!ServiceExists()) return false;
+        using var sc = new ServiceController(Name);
+        return sc.Status != ServiceControllerStatus.Stopped;
+    }
+
+    /// <summary>Installs the background service if needed and sets it to start with Windows. Doesn't start it.</summary>
+    public static void EnableAutoStart()
+    {
+        RemoveLegacyService();
+        if (!IsRunning())
+        {
+            // Copy the running exe into Program Files so the service doesn't depend on Downloads etc.
+            Directory.CreateDirectory(InstallDir);
+            var self = Environment.ProcessPath!;
+            if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(InstalledExe), StringComparison.OrdinalIgnoreCase))
+                File.Copy(self, InstalledExe, overwrite: true);
+        }
+        if (!ServiceExists())
+        {
+            Sc($"create {Name} binPath= \"\\\"{InstalledExe}\\\"\" start= auto DisplayName= \"Freedom Fan\"");
+            Sc($"description {Name} \"Freedom Fan by Eack171. Controls motherboard and NZXT Kraken fans.\"");
+            Sc($"failure {Name} reset= 60 actions= restart/2000/restart/5000/restart/10000");
+        }
+        else Sc($"config {Name} start= auto");
+    }
+
+    /// <summary>Stops it starting with Windows. A running service keeps running until shutdown.</summary>
+    public static void DisableAutoStart()
+    {
+        if (ServiceExists()) Sc($"config {Name} start= demand");
+    }
+
+    public static void StartService()
+    {
+        using var sc = new ServiceController(Name);
+        if (sc.Status == ServiceControllerStatus.Stopped)
+        {
+            sc.Start();
+            sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
+        }
+    }
+
     /// <summary>Earlier test builds were called FanPilot; remove that service so two don't fight over the fans.</summary>
     static void RemoveLegacyService()
     {

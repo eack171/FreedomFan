@@ -235,6 +235,8 @@ $("#openSettings").onclick = async () => {
   lastCfg = cfg;
   form.querySelectorAll("[data-sp]").forEach(el => el.value = getPath(cfg, el.dataset.sp));
   $("#marginNote").textContent = cfg.emergencyMarginC;
+  try { $("#autoStart").checked = (await (await fetch("/api/autostart")).json()).enabled; } catch { }
+  $("#autoStart").dataset.was = $("#autoStart").checked;
   for (const el of form.elements) {
     if (!el.name) continue;
     if (el.type === "checkbox") el.checked = !!cfg[el.name]; else el.value = cfg[el.name];
@@ -253,6 +255,17 @@ dlg.addEventListener("close", async () => {
     body[k] = { ...body[k], [f]: +el.value };
   });
   await send("PUT", "/api/settings", body).catch(err => alert("Couldn't save: " + err.message));
+  const auto = $("#autoStart").checked;
+  if (String(auto) !== $("#autoStart").dataset.was) {
+    try {
+      const r = await fetch("/api/autostart", { method: "PUT", headers: { "Content-Type": "application/json", "X-FanPilot": "1" }, body: JSON.stringify({ enabled: auto }) });
+      if (!r.ok) throw new Error((await r.json()).detail || r.status);
+      const res = await r.json();
+      alert(auto
+        ? "Freedom Fan will now start with Windows." + (res.handover ? " It's switching to background mode; the panel reconnects in a few seconds." : "")
+        : "Freedom Fan won't start with Windows anymore. It keeps running until you shut down.");
+    } catch (e) { alert("Couldn't change Start with Windows: " + e.message); }
+  }
 });
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
