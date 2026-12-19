@@ -470,6 +470,14 @@ public static class DashboardWindow
                 var r = doc.RootElement;
                 var type = r.GetProperty("type").GetString();
                 if (type == "pickFile") { _ = PickAndSend(web, r.GetProperty("kind").GetString()!); return; }
+                if (type == "openLink")
+                {
+                    // Only Freedom Fan's own GitHub pages, opened in your normal browser.
+                    var link = r.GetProperty("url").GetString() ?? "";
+                    if (link.StartsWith("https://github.com/eacker171-sketch/FreedomFan", StringComparison.OrdinalIgnoreCase))
+                        Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
+                    return;
+                }
                 if (type == "autostart") TrayTask.Set(r.GetProperty("enabled").GetBoolean());
                 if (type == "settingsChanged") { _cfgAt = DateTime.MinValue; _ = RefreshAsync(); }
             }

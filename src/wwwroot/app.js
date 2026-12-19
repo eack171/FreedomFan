@@ -30,11 +30,12 @@ const patch = (p) => send("PUT", "/api/channel", p).catch(err => console.error(e
 // ---------- live state ----------
 function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => setStatus("Live", "ok");
+  ws.onopen = () => setStatus("");
   ws.onmessage = (e) => render(JSON.parse(e.data));
   ws.onclose = () => { setStatus("Service not responding: retrying…", "bad"); setTimeout(connect, 2000); };
 }
-function setStatus(text, cls) { const s = $("#status"); s.textContent = text; s.className = "pill " + (cls || ""); }
+// The badge only shows when there's something to say (no "Live" when all is normal).
+function setStatus(text, cls) { const s = $("#status"); s.textContent = text; s.className = "pill " + (cls || ""); s.hidden = !text; }
 
 let firstState = true;
 function render(s) {
@@ -44,7 +45,7 @@ function render(s) {
   if (firstState) { firstState = false; refreshCharts(); }
   if (s.safetyActive) setStatus("Safety override active", "bad");
   else if (s.calibrating) setStatus("Calibrating", "ok");
-  else setStatus("Live", "ok");
+  else setStatus("");
   $("#calAll").hidden = s.calibrating;
   $("#calCancel").hidden = !s.calibrating;
 
@@ -457,6 +458,13 @@ $("#updateNow").onclick = async () => {
   $("#updateNow").hidden = true; $("#updateText").textContent = "Starting update…";
   await send("POST", "/api/update/apply").catch(console.error);
 };
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-external]");
+  if (!a) return;
+  e.preventDefault();
+  if (inApp) window.chrome.webview.postMessage({ type: "openLink", url: a.href });
+  else window.open(a.href, "_blank", "noopener");
+});
 $("#updateNowSettings").onclick = () => { dlg.close("cancel"); $("#updateNow").click(); };
 $("#checkNow").onclick = async () => {
   $("#versionNote").textContent = "Checking…";

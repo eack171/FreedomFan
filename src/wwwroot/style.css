@@ -139,3 +139,4 @@ table.learn td { padding: 5px 6px; border-bottom: 1px solid #20242c; font-varian
   box-shadow: 0 8px 24px rgba(0,0,0,.5); }
 .followMenu label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text); min-width: 0; }
 .followMenu .note { margin: 2px 0 4px; }
+.about a { color: var(--accent); }
