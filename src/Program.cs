@@ -130,6 +130,29 @@ api.MapGet("/diagnostics", (FanManager m) => Results.Text(m.Diagnostics()));
 api.MapPut("/sensor", (FanManager m, SensorRename r) => { m.RenameSensor(r.Id, r.Name); return Results.NoContent(); });
 api.MapPut("/tray", (FanManager m, TrayChoice r) => { m.SetTraySensor(r.SensorId); return Results.NoContent(); });
 
+// Easter egg (click "Fan" in the title). A custom picture is kept on this PC only, never in the app.
+var eggPath = Path.Combine(ConfigStore.Dir, "easter-egg.png");
+api.MapGet("/egg", () => Results.Ok(new { custom = File.Exists(eggPath) }));
+api.MapGet("/egg/image", () => File.Exists(eggPath) ? Results.File(File.ReadAllBytes(eggPath), "image/png") : Results.NotFound());
+api.MapPost("/egg/upload", async (HttpContext ctx) =>
+{
+    try
+    {
+        using var ms = new MemoryStream();
+        await ctx.Request.Body.CopyToAsync(ms);
+        ms.Position = 0;
+        // Re-save as a modest PNG (also drops any metadata in the original file).
+        using var img = System.Drawing.Image.FromStream(ms);
+        float k = Math.Min(1f, 600f / Math.Max(img.Width, img.Height));
+        using var bmp = new System.Drawing.Bitmap(img, Math.Max(1, (int)(img.Width * k)), Math.Max(1, (int)(img.Height * k)));
+        Directory.CreateDirectory(ConfigStore.Dir);
+        bmp.Save(eggPath, System.Drawing.Imaging.ImageFormat.Png);
+        return Results.NoContent();
+    }
+    catch (Exception ex) { return Fail("Easter egg picture", ex.Message.Contains("Parameter") ? "That file isn't a picture Freedom Fan can read." : ex.Message); }
+});
+api.MapPost("/egg/reset", () => { try { File.Delete(eggPath); } catch { } return Results.NoContent(); });
+
 // Learning Auto.
 api.MapGet("/learning", (FanManager m) => Results.Ok(m.LearningInfo()));
 api.MapPost("/learning/reset", (FanManager m, string? id) => { m.ResetLearning(id); return Results.NoContent(); });

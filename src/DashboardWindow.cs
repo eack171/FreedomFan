@@ -499,6 +499,7 @@ public static class DashboardWindow
             {
                 "update" => ("Choose the new FreedomFan.exe", "Freedom Fan (*.exe)|*.exe", "/api/update/upload", "application/octet-stream"),
                 "restore" => ("Choose a Freedom Fan settings backup", "Settings backup (*.json)|*.json|All files|*.*", "/api/config/import", "application/json"),
+                "egg" => ("Choose a picture for the easter egg", "Pictures|*.png;*.jpg;*.jpeg;*.gif;*.bmp|All files|*.*", "/api/egg/upload", "application/octet-stream"),
                 "screen" => ("Choose a picture or GIF for the Kraken screen",
                              "Pictures and GIFs|*.png;*.jpg;*.jpeg;*.gif;*.bmp|All files|*.*", "/api/screen/upload", "application/octet-stream"),
                 _ => ("", "", "", ""),

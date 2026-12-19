@@ -362,6 +362,28 @@ async function setAutoStart(auto) {
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
+// ---------- easter egg: click "Fan" in the title ----------
+async function showEgg() {
+  let custom = false;
+  try { custom = (await (await fetch("/api/egg")).json()).custom; } catch { }
+  $("#eggImg").hidden = !custom;
+  $("#eggDefault").hidden = custom;
+  $("#eggReset").hidden = !custom;
+  if (custom) $("#eggImg").src = "/api/egg/image?t=" + Date.now();
+  const egg = $("#egg");
+  egg.hidden = false;
+  const card = $("#eggCard");                       // replay the pop-in animation every time
+  card.style.animation = "none"; void card.offsetWidth; card.style.animation = "";
+}
+$("#fanEgg").onclick = showEgg;
+$("#egg").onclick = (e) => { if (!e.target.closest(".egg-actions")) $("#egg").hidden = true; };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#egg").hidden = true; });
+$("#eggPick").onclick = () => {
+  if (inApp) window.chrome.webview.postMessage({ type: "pickFile", kind: "egg" });
+  else alert("Choosing a picture works in Freedom Fan's own window.");
+};
+$("#eggReset").onclick = async () => { await send("POST", "/api/egg/reset").catch(console.error); showEgg(); };
+
 // ---------- Kraken screen ----------
 let screen = null, screenBusy = false;
 async function pollScreen() {
@@ -493,6 +515,8 @@ window.chrome?.webview?.addEventListener("message", (e) => {
     else { alert("Settings restored."); dlg.close("cancel"); }
   } else if (m.kind === "backup" && m.type === "fileResult") {
     alert(m.error ? "Couldn't save the backup: " + m.error : `Settings saved to ${m.file}.`);
+  } else if (m.kind === "egg" && m.type === "fileResult") {
+    if (m.error) alert("Couldn't use that picture: " + m.error); else showEgg();
   } else if (m.kind === "screen") {
     if (m.type === "fileStarted") $("#uploadInfo").textContent = `Uploading ${m.file}…`;
     else { if (m.error) alert("Couldn't use that picture: " + m.error); pollScreen(); }

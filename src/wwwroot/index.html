@@ -11,7 +11,7 @@
 <body>
   <header>
     <div class="canton">
-      <div class="brand"><img src="icon.png" alt="" width="26" height="26">Freedom Fan</div>
+      <div class="brand"><img src="icon.png" alt="" width="26" height="26">Freedom <span id="fanEgg">Fan</span></div>
       <div id="status" class="pill" hidden></div>
     </div>
     <div class="spacer"></div>
@@ -98,6 +98,21 @@
       <div id="devices" class="devices"></div>
     </section>
   </main>
+
+  <div id="egg" class="egg" hidden>
+    <div class="egg-card" id="eggCard">
+      <div class="egg-default" id="eggDefault">
+        <div class="egg-burst b1"></div><div class="egg-burst b2"></div><div class="egg-burst b3"></div>
+        <img src="icon.png" alt="" class="egg-fan">
+        <div class="egg-text">FREEDOM!</div>
+      </div>
+      <img id="eggImg" class="egg-img" alt="" hidden>
+      <div class="egg-actions">
+        <button class="ghost small" id="eggPick">Use my own picture…</button>
+        <button class="ghost small" id="eggReset" hidden>Back to the default</button>
+      </div>
+    </div>
+  </div>
 
   <dialog id="settings">
     <form method="dialog" id="settingsForm">

@@ -140,3 +140,26 @@ table.learn td { padding: 5px 6px; border-bottom: 1px solid #20242c; font-varian
 .followMenu label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text); min-width: 0; }
 .followMenu .note { margin: 2px 0 4px; }
 .about a { color: var(--accent); }
+
+/* ---- easter egg ---- */
+#fanEgg { cursor: pointer; }
+.egg { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0,0,0,.55); }
+.egg[hidden] { display: none; }
+.egg-card { position: relative; display: grid; justify-items: center; gap: 12px; padding: 18px;
+  animation: egg-pop .45s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes egg-pop { from { transform: scale(.2) rotate(-8deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.egg-img { max-width: min(70vw, 520px); max-height: 70vh; filter: drop-shadow(0 10px 30px rgba(0,0,0,.6)); }
+.egg-default { position: relative; width: 320px; height: 320px; display: grid; place-items: center; }
+.egg-fan { width: 210px; height: 210px; animation: egg-spin .35s linear infinite; filter: drop-shadow(0 8px 24px rgba(0,0,0,.6)); }
+@keyframes egg-spin { to { transform: rotate(360deg); } }
+.egg-text { position: absolute; bottom: -6px; font-size: 46px; font-weight: 900; letter-spacing: 2px; color: #fff;
+  text-shadow: 0 3px 0 #B22234, 0 6px 0 #3C3B6E, 0 10px 20px rgba(0,0,0,.6); animation: egg-pulse .6s ease-in-out infinite alternate; }
+@keyframes egg-pulse { to { transform: scale(1.08); } }
+.egg-burst { position: absolute; width: 12px; height: 12px; border-radius: 50%;
+  box-shadow: 0 -60px #fff, 42px -42px #B22234, 60px 0 #fff, 42px 42px #3C3B6E, 0 60px #B22234, -42px 42px #fff, -60px 0 #3C3B6E, -42px -42px #B22234;
+  animation: egg-boom 1.1s ease-out infinite; opacity: 0; }
+.egg-burst.b1 { top: 30px; left: 20px; }
+.egg-burst.b2 { top: 40px; right: 10px; animation-delay: .35s; }
+.egg-burst.b3 { bottom: 70px; left: 40px; animation-delay: .7s; }
+@keyframes egg-boom { 0% { transform: scale(.1); opacity: 1; } 80% { opacity: 1; } 100% { transform: scale(1.4); opacity: 0; } }
+.egg-actions { display: flex; gap: 8px; }
