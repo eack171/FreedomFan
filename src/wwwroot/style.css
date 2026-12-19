@@ -216,3 +216,5 @@ body[data-header="plain"] header::after { background: var(--line); height: 1px; 
 .fan.tucked { opacity: .65; }
 .sameAs { font-size: 12px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--panel)); border-radius: 6px; padding: 6px 8px; }
 .fanType:empty { display: none; }
+/* Hidden fans (shown via "Show N hidden fans") stay quiet: no notes, warnings or badges. */
+.fan.tucked :is(.learnBadge, .sysNote, .fanType, .calCurve, .calWarn, .calInfo, .badge) { display: none !important; }
