@@ -20,6 +20,8 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
 
     readonly object _lock = new();
     List<(Bitmap Frame, int DelayMs)> _upload = new();
+    byte[]? _uploadBytes;
+    string _fitKey = "";       // the fit/zoom/offset the frames were drawn with
     Bitmap? _preview;
     int _generation;           // bumps whenever settings or the upload change
     WinUsbBulk? _bulk;
@@ -38,13 +40,16 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
     {
         try
         {
-            var frames = Decode(bytes);
+            var cfg = fans.GetScreenConfig();
+            var frames = Decode(bytes, cfg);
             Directory.CreateDirectory(Dir);
             File.WriteAllBytes(UploadPath, bytes);
             lock (_lock)
             {
                 foreach (var f in _upload) f.Frame.Dispose();
                 _upload = frames;
+                _uploadBytes = bytes;
+                _fitKey = FitKey(cfg);
             }
             Changed();
             return null;
@@ -63,7 +68,23 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         }
     }
 
-    static List<(Bitmap, int)> Decode(byte[] bytes)
+    static string FitKey(ScreenConfig c) => $"{c.ImageFit}|{c.ImageZoom}|{c.ImageOffsetX}|{c.ImageOffsetY}";
+
+    /// <summary>Re-draws the uploaded frames when the fit, zoom or position settings change.</summary>
+    void RefitIfNeeded(ScreenConfig cfg)
+    {
+        byte[]? bytes;
+        lock (_lock) { if (_uploadBytes == null || _fitKey == FitKey(cfg)) return; bytes = _uploadBytes; }
+        var frames = Decode(bytes, cfg);
+        lock (_lock)
+        {
+            foreach (var f in _upload) f.Frame.Dispose();
+            _upload = frames;
+            _fitKey = FitKey(cfg);
+        }
+    }
+
+    static List<(Bitmap, int)> Decode(byte[] bytes, ScreenConfig cfg)
     {
         using var ms = new MemoryStream(bytes);
         using var img = Image.FromStream(ms);
@@ -81,7 +102,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         for (int i = 0; i < count; i++)
         {
             if (count > 1) img.SelectActiveFrame(FrameDimension.Time, i);
-            var frame = Cover(img, 240);
+            var frame = Place(img, 240, cfg);
             int d = delays != null && i < delays.Length && delays[i] >= 20 ? delays[i] : 100;
             list.Add((frame, d));
         }
@@ -89,16 +110,35 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         return list;
     }
 
-    /// <summary>Scales to fill a size×size square, cropping the overflow (like "cover").</summary>
-    static Bitmap Cover(Image src, int size)
+    /// <summary>
+    /// Places the picture on the round size×size screen.
+    /// Fill: covers the whole screen, cropping the overflow. Fit: the whole picture fits inside the circle.
+    /// Stretch: squashed to the screen. Then zoomed, and moved by the offsets.
+    /// </summary>
+    static Bitmap Place(Image src, int size, ScreenConfig cfg)
     {
         var bmp = new Bitmap(size, size, PixelFormat.Format24bppRgb);
         using var g = Graphics.FromImage(bmp);
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.Clear(Color.Black);
-        float scale = Math.Max((float)size / src.Width, (float)size / src.Height);
-        float w = src.Width * scale, h = src.Height * scale;
-        g.DrawImage(src, (size - w) / 2, (size - h) / 2, w, h);
+        float sw = src.Width, sh = src.Height, sx, sy;
+        switch (cfg.ImageFit)
+        {
+            case "Fit": sx = sy = size / MathF.Sqrt(sw * sw + sh * sh); break;   // the picture's corners touch the circle
+            case "Stretch": sx = size / sw; sy = size / sh; break;
+            default: sx = sy = Math.Max(size / sw, size / sh); break;
+        }
+        float z = Math.Clamp(cfg.ImageZoom, 50, 300) / 100f;
+        float w = sw * sx * z, h = sh * sy * z;
+        // offsets move the picture by up to its spare room (or, when it's smaller, the empty space) either way
+        float roomX = Math.Max(Math.Abs(size - w) / 2, size * 0.25f), roomY = Math.Max(Math.Abs(size - h) / 2, size * 0.25f);
+        float x = (size - w) / 2 + cfg.ImageOffsetX / 100f * roomX;
+        float y = (size - h) / 2 + cfg.ImageOffsetY / 100f * roomY;
+        using var attrs = new ImageAttributes();
+        attrs.SetWrapMode(WrapMode.TileFlipXY);   // no grey fringe on the edges
+        g.DrawImage(src, new Rectangle((int)MathF.Round(x), (int)MathF.Round(y), (int)MathF.Round(w), (int)MathF.Round(h)),
+            0, 0, src.Width, src.Height, GraphicsUnit.Pixel, attrs);
         return bmp;
     }
 
@@ -110,7 +150,12 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         try
         {
             if (File.Exists(UploadPath))
-                lock (_lock) _upload = Decode(File.ReadAllBytes(UploadPath));
+            {
+                var bytes = File.ReadAllBytes(UploadPath);
+                var cfg0 = fans.GetScreenConfig();
+                var frames = Decode(bytes, cfg0);
+                lock (_lock) { _upload = frames; _uploadBytes = bytes; _fitKey = FitKey(cfg0); }
+            }
         }
         catch (Exception ex) { log.LogWarning(ex, "Couldn't load the saved screen picture"); }
 
@@ -143,6 +188,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                     if (cfg.Mode == ScreenMode.Liquid) k.LcdLiquidMode();
                     appliedGen = gen;
                     frameIndex = 0;
+                    RefitIfNeeded(cfg);
                     _lastStaticSent = DateTime.MinValue;
                 }
 
@@ -162,7 +208,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                 var info = BuildInfo(cfg);
                 if (cfg.Mode == ScreenMode.Info)
                 {
-                    frame = DrawInfoScreen(info);
+                    frame = DrawInfoScreen(info, OverlayKindOf(cfg));
                     delay = 2000;
                     animated = false;
                 }
@@ -187,8 +233,8 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                     delay = Math.Max(delay, 1000 / Math.Max(1, cfg.MaxFps));
                 }
 
-                if (cfg.Mode != ScreenMode.Info && info.Count > 0) DrawOverlay(frame, info, OverlayKindOf(cfg));
-                string? overlay = info.Count == 0 ? null : string.Join("|", info.Select(i => i.Label + "=" + i.Value));
+                if (cfg.Mode != ScreenMode.Info && info.Count > 0) DrawOverlay(frame, info, OverlayKindOf(cfg), cfg.OverlayPosition, cfg.OverlayBackground);
+                string? overlay = info.Count == 0 ? null : string.Join("|", info.Select(i => i.Label + "=" + i.Value)) + "|" + cfg.OverlayPosition + cfg.OverlayBackground;
 
                 // A still picture is only re-sent when its temperature text changes (checked every 2 s).
                 bool needSend = animated || overlay != _lastOverlay || DateTime.UtcNow - _lastStaticSent > TimeSpan.FromMinutes(10);
@@ -270,7 +316,26 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                 foreach (var c in pick.Take(3)) items.Add((ShortLabel(c.Name), c.Rpm is int r ? $"{r} rpm" : "–"));
                 break;
         }
+        // Your own label text, or no labels at all. Clock lines have no label and are left alone.
+        int n = 0;
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (items[i].Item1 == "" && OverlayKindOf(cfg) == "Clock" && i < 2) continue;
+            var custom = n == 0 ? cfg.Label1 : n == 1 ? cfg.Label2 : null;
+            n++;
+            if (!cfg.ShowLabels) items[i] = ("", items[i].Item2);
+            else if (!string.IsNullOrWhiteSpace(custom)) items[i] = (custom, items[i].Item2);
+        }
         return items;
+    }
+
+    /// <summary>The automatic text for the first/second label (shown as a hint in the control panel).</summary>
+    public string? AutoLabel(int index)
+    {
+        var cfg = fans.GetScreenConfig();
+        var plain = new ScreenConfig { OverlayKind = OverlayKindOf(cfg), OverlaySensorId = cfg.OverlaySensorId, OverlaySensorId2 = cfg.OverlaySensorId2, Clock24h = cfg.Clock24h };
+        var items = BuildInfo(plain).Where((it, i) => !(plain.OverlayKind == "Clock" && i < 2)).ToList();
+        return index < items.Count ? items[index].Label : null;
     }
 
     static string ShortLabel(string name)
@@ -376,7 +441,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
     }
 
     /// <summary>Readouts along the bottom of the logo or picture: one big pill, or two side by side.</summary>
-    static void DrawOverlay(Bitmap bmp, List<(string Label, string Value)> items, string kind)
+    static void DrawOverlay(Bitmap bmp, List<(string Label, string Value)> items, string kind, string position, bool background)
     {
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -395,31 +460,54 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
             var vs = g.MeasureString(value, big);
             var ls = label == "" ? SizeF.Empty : g.MeasureString(label.ToUpperInvariant(), labelFont);
             float w = vs.Width + (ls.Width > 0 ? ls.Width + 6 : 0) + 22;
-            var r = new RectangleF((240 - w) / 2, 176, w, 48);
-            using (var pill = Pill(r)) g.FillPath(bg, pill);
+            float py = position == "Top" ? 18 : position == "Middle" ? 96 : 176;
+            var r = new RectangleF((240 - w) / 2, py, w, 48);
+            if (background) using (var pill = Pill(r)) g.FillPath(bg, pill);
             float x = r.X + 11;
             if (ls.Width > 0)
             {
-                g.DrawString(label.ToUpperInvariant(), labelFont, labelBrush, x, r.Y + (r.Height - ls.Height) / 2 + 1);
+                ShadowText(g, label.ToUpperInvariant(), labelFont, labelBrush, new PointF(x, r.Y + (r.Height - ls.Height) / 2 + 1), !background);
                 x += ls.Width + 6;
             }
-            g.DrawString(value, big, Brushes.White, x, r.Y + (r.Height - vs.Height) / 2);
+            ShadowText(g, value, big, Brushes.White, new PointF(x, r.Y + (r.Height - vs.Height) / 2), !background);
         }
         else
         {
             using var mid = new Font("Segoe UI", 20, FontStyle.Bold, GraphicsUnit.Pixel);
+            float py = position == "Top" ? 14 : position == "Middle" ? 91 : 168;
             for (int i = 0; i < show.Count; i++)
             {
-                var r = new RectangleF(12 + i * 112, 168, 104, 58);
-                using (var pill = Pill(new RectangleF(r.X, r.Y, r.Width, r.Height))) g.FillPath(bg, pill);
-                g.DrawString(show[i].Label.ToUpperInvariant(), labelFont, labelBrush, new RectangleF(r.X, r.Y + 5, r.Width, 16), center);
-                g.DrawString(show[i].Value, mid, Brushes.White, new RectangleF(r.X, r.Y + 20, r.Width, 34), center);
+                var r = new RectangleF(12 + i * 112, py, 104, 58);
+                if (background) using (var pill = Pill(new RectangleF(r.X, r.Y, r.Width, r.Height))) g.FillPath(bg, pill);
+                if (show[i].Label == "")
+                    ShadowText(g, show[i].Value, mid, Brushes.White, r, !background, center);
+                else
+                {
+                    ShadowText(g, show[i].Label.ToUpperInvariant(), labelFont, labelBrush, new RectangleF(r.X, r.Y + 5, r.Width, 16), !background, center);
+                    ShadowText(g, show[i].Value, mid, Brushes.White, new RectangleF(r.X, r.Y + 20, r.Width, 34), !background, center);
+                }
             }
         }
     }
 
+    /// <summary>Draws text, with a dark shadow when there's no pill behind it so it stays readable on any picture.</summary>
+    static void ShadowText(Graphics g, string s, Font f, Brush b, PointF at, bool shadow)
+    {
+        if (shadow)
+            using (var sh = new SolidBrush(Color.FromArgb(200, 0, 0, 0)))
+                foreach (var (dx, dy) in new[] { (1.5f, 1.5f), (-1f, 1f), (1f, -1f), (0f, 2f) }) g.DrawString(s, f, sh, at.X + dx, at.Y + dy);
+        g.DrawString(s, f, b, at);
+    }
+    static void ShadowText(Graphics g, string s, Font f, Brush b, RectangleF r, bool shadow, StringFormat fmt)
+    {
+        if (shadow)
+            using (var sh = new SolidBrush(Color.FromArgb(200, 0, 0, 0)))
+                foreach (var (dx, dy) in new[] { (1.5f, 1.5f), (-1f, 1f), (1f, -1f), (0f, 2f) }) g.DrawString(s, f, sh, new RectangleF(r.X + dx, r.Y + dy, r.Width, r.Height), fmt);
+        g.DrawString(s, f, b, r, fmt);
+    }
+
     /// <summary>The info screen: navy with a band of stars and stripes, and big readouts.</summary>
-    static Bitmap DrawInfoScreen(List<(string Label, string Value)> items)
+    static Bitmap DrawInfoScreen(List<(string Label, string Value)> items, string kind)
     {
         const int S = 240;
         var bmp = new Bitmap(S, S, PixelFormat.Format24bppRgb);
@@ -443,7 +531,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
             return bmp;
         }
 
-        bool clock = items[0].Label == "";
+        bool clock = kind == "Clock" && items.Count >= 2;
         float top = 34, height = 176;
         if (clock)
         {
@@ -454,7 +542,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
             if (items.Count > 2)
             {
                 using var tf = new Font("Segoe UI", 28, FontStyle.Bold, GraphicsUnit.Pixel);
-                g.DrawString($"{items[2].Label.ToUpperInvariant()}  {items[2].Value}", tf, Brushes.White, new RectangleF(0, top + 108, S, 50), center);
+                g.DrawString(items[2].Label == "" ? items[2].Value : $"{items[2].Label.ToUpperInvariant()}  {items[2].Value}", tf, Brushes.White, new RectangleF(0, top + 108, S, 50), center);
             }
             return bmp;
         }
@@ -467,8 +555,13 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         for (int i = 0; i < items.Count; i++)
         {
             float y = top + i * row;
-            g.DrawString(items[i].Label.ToUpperInvariant(), lf, labelBrush, new RectangleF(0, y, S, labelSize + 6), center);
-            g.DrawString(items[i].Value, vf, Brushes.White, new RectangleF(0, y + labelSize + 2, S, row - labelSize - 2), center);
+            if (items[i].Label == "")
+                g.DrawString(items[i].Value, vf, Brushes.White, new RectangleF(0, y, S, row), center);
+            else
+            {
+                g.DrawString(items[i].Label.ToUpperInvariant(), lf, labelBrush, new RectangleF(0, y, S, labelSize + 6), center);
+                g.DrawString(items[i].Value, vf, Brushes.White, new RectangleF(0, y + labelSize + 2, S, row - labelSize - 2), center);
+            }
         }
         return bmp;
     }

@@ -86,6 +86,14 @@ when GPU fan control is on or a case fan follows a GPU temperature.
     **Info screen** with big readouts.
   - **Readouts** (on the info screen, or on top of the logo/picture): one temperature, two
     temperatures (e.g. CPU and liquid), a clock (12 or 24 hour, optionally with a temperature), or fan speeds.
+  - **Labels:** type your own text for the label next to each readout (up to 16 characters, e.g. "CPU"
+    instead of "Core (Tctl/Tdie)"), leave it blank for the automatic name, or switch labels off to show
+    just the numbers.
+  - **Text position** on a logo or picture: top, middle or bottom, with or without the dark background
+    behind it (without it, the text gets a shadow so it stays readable).
+  - **Picture fit** (for your own picture/GIF): *Fill screen* (crop the edges), *Whole picture* (fits
+    entirely inside the round screen) or *Stretch*, plus **zoom** (50–300%) and **move** sliders to
+    line it up. *Reset* puts it back to fill-screen and centred.
   - **Rotate** 0/90/180/270° and **brightness**.
 - **Tested on:** Kraken (2023) / "Kraken Base", firmware 2.x. Other Z3 / 2023 / 2024 models should
   work for cooling. Screen control currently needs the Kraken (2023).

@@ -121,6 +121,22 @@ public sealed class ScreenConfig
     public bool Clock24h { get; set; }
     /// <summary>Upper limit for animation frames per second.</summary>
     public int MaxFps { get; set; } = 10;
+    /// <summary>Show the small labels (like "CPU") next to readouts.</summary>
+    public bool ShowLabels { get; set; } = true;
+    /// <summary>Your own text for the first / second label. Empty = the sensor's (or fan's) name.</summary>
+    public string? Label1 { get; set; }
+    public string? Label2 { get; set; }
+    /// <summary>Where readouts sit on a logo or picture: "Bottom", "Middle" or "Top".</summary>
+    public string OverlayPosition { get; set; } = "Bottom";
+    /// <summary>Dark pill behind readouts on a logo or picture (off = text with a shadow only).</summary>
+    public bool OverlayBackground { get; set; } = true;
+    /// <summary>How an uploaded picture fits the round screen: "Fill" (crop), "Fit" (whole picture) or "Stretch".</summary>
+    public string ImageFit { get; set; } = "Fill";
+    /// <summary>Picture zoom, 50–300%.</summary>
+    public int ImageZoom { get; set; } = 100;
+    /// <summary>Move the picture left/right and up/down, −100…100.</summary>
+    public int ImageOffsetX { get; set; }
+    public int ImageOffsetY { get; set; }
 }
 
 /// <summary>Auto setpoints for one kind of sensor.</summary>

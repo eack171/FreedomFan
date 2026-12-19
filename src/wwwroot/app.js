@@ -652,6 +652,29 @@ async function pollScreen() {
   $("#clock24").checked = !!screen.clock24h;
   const fps = $("#screenFps");
   if (document.activeElement !== fps) fps.value = String(screen.maxFps);
+  // picture fit (only for an uploaded picture)
+  document.querySelectorAll(".picRow").forEach(r => r.hidden = screen.mode !== "Image" || !screen.hasUpload);
+  for (const b of $("#screenFit").children) b.classList.toggle("on", b.dataset.v === screen.imageFit);
+  for (const [id, v] of [["#screenZoom", screen.imageZoom], ["#screenPanX", screen.imageOffsetX], ["#screenPanY", screen.imageOffsetY]])
+    if (document.activeElement !== $(id)) $(id).value = v;
+  $("#screenZoomVal").textContent = $("#screenZoom").value + "%";
+  // readout text
+  const hasText = kind.value !== "None" && screen.mode !== "Liquid";
+  const labelled = kind.value === "TwoTemps" || kind.value === "Fans" ? 2 : kind.value === "Clock" ? (screen.overlaySensorId ? 1 : 0) : kind.value === "Temp" ? 1 : 0;
+  document.querySelectorAll(".textRow").forEach(r => r.hidden = !hasText);
+  $("#screenShowLabels").closest(".row").hidden = !hasText || labelled === 0;
+  $("#screenShowLabels").checked = screen.showLabels !== false;
+  $("#label1Row").hidden = !hasText || labelled < 1 || screen.showLabels === false;
+  $("#label2Row").hidden = !hasText || labelled < 2 || screen.showLabels === false;
+  $("#l1Label").textContent = labelled === 2 ? "First label" : "Label";
+  for (const [id, v, auto] of [["#screenLabel1", screen.label1, screen.autoLabel1], ["#screenLabel2", screen.label2, screen.autoLabel2]]) {
+    const el = $(id);
+    el.placeholder = auto ? `Automatic (${auto})` : "Automatic";
+    if (document.activeElement !== el) el.value = v || "";
+  }
+  document.querySelectorAll(".overRow").forEach(r => r.hidden = !hasText || screen.mode === "Info");
+  for (const b of $("#screenPos").children) b.classList.toggle("on", b.dataset.v === (screen.overlayPosition || "Bottom"));
+  $("#screenBg").checked = screen.overlayBackground !== false;
   const liquid = screen.mode === "Liquid";
   $("#screenLiquid").hidden = !liquid;
   $("#screenImg").hidden = liquid;
@@ -662,7 +685,11 @@ async function putScreen(changes) {
   const body = { mode: screen.mode, brightness: screen.brightness, rotation: screen.rotation,
                  overlayKind: screen.overlayKind, overlaySensorId: screen.overlaySensorId || "",
                  overlaySensorId2: screen.overlaySensorId2 || "", clock24h: !!screen.clock24h,
-                 maxFps: screen.maxFps, ...changes };
+                 maxFps: screen.maxFps, showLabels: screen.showLabels !== false,
+                 label1: screen.label1 || "", label2: screen.label2 || "",
+                 overlayPosition: screen.overlayPosition || "Bottom", overlayBackground: screen.overlayBackground !== false,
+                 imageFit: screen.imageFit || "Fill", imageZoom: screen.imageZoom ?? 100,
+                 imageOffsetX: screen.imageOffsetX ?? 0, imageOffsetY: screen.imageOffsetY ?? 0, ...changes };
   await send("PUT", "/api/screen", body).catch(console.error);
   pollScreen();
 }
@@ -675,6 +702,18 @@ $("#screenOverlay2").onchange = (e) => putScreen({ overlaySensorId2: e.target.va
 $("#screenKind").onchange = (e) => putScreen({ overlayKind: e.target.value });
 $("#clock24").onchange = (e) => putScreen({ clock24h: e.target.checked });
 $("#screenFps").onchange = (e) => putScreen({ maxFps: +e.target.value });
+$("#screenFit").onclick = (e) => { const b = e.target.closest("button"); if (b) putScreen({ imageFit: b.dataset.v }); };
+$("#screenZoom").oninput = (e) => $("#screenZoomVal").textContent = e.target.value + "%";
+for (const [id, key] of [["#screenZoom", "imageZoom"], ["#screenPanX", "imageOffsetX"], ["#screenPanY", "imageOffsetY"]])
+  $(id).onchange = (e) => putScreen({ [key]: +e.target.value });
+$("#screenFitReset").onclick = () => putScreen({ imageFit: "Fill", imageZoom: 100, imageOffsetX: 0, imageOffsetY: 0 });
+$("#screenShowLabels").onchange = (e) => putScreen({ showLabels: e.target.checked });
+for (const [id, key] of [["#screenLabel1", "label1"], ["#screenLabel2", "label2"]]) {
+  $(id).onchange = (e) => putScreen({ [key]: e.target.value.trim() });
+  $(id).onkeydown = (e) => { if (e.key === "Enter") e.target.blur(); };
+}
+$("#screenPos").onclick = (e) => { const b = e.target.closest("button"); if (b) putScreen({ overlayPosition: b.dataset.v }); };
+$("#screenBg").onchange = (e) => putScreen({ overlayBackground: e.target.checked });
 $("#screenUpload").onclick = () => chooseFile("screen", $("#screenFile"));
 $("#screenFile").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = "";

@@ -441,6 +441,14 @@ public sealed class FanManager : BackgroundService
         lock (_lock) return JsonSerializer.Deserialize<ScreenConfig>(JsonSerializer.Serialize(_cfg.Screen))!;
     }
 
+    static string? CleanLabel(string? l)
+    {
+        l = l?.Trim();
+        if (string.IsNullOrEmpty(l)) return null;
+        l = new string(l.Where(ch => !char.IsControl(ch)).ToArray());
+        return l.Length > 16 ? l[..16] : l;
+    }
+
     public void UpdateScreenConfig(ScreenConfig c)
     {
         lock (_lock)
@@ -455,6 +463,15 @@ public sealed class FanManager : BackgroundService
                 OverlayKind = c.OverlayKind is "None" or "Temp" or "TwoTemps" or "Clock" or "Fans" ? c.OverlayKind : "None",
                 Clock24h = c.Clock24h,
                 MaxFps = Math.Clamp(c.MaxFps, 1, 30),
+                ShowLabels = c.ShowLabels,
+                Label1 = CleanLabel(c.Label1),
+                Label2 = CleanLabel(c.Label2),
+                OverlayPosition = c.OverlayPosition is "Top" or "Middle" ? c.OverlayPosition : "Bottom",
+                OverlayBackground = c.OverlayBackground,
+                ImageFit = c.ImageFit is "Fit" or "Stretch" ? c.ImageFit : "Fill",
+                ImageZoom = Math.Clamp(c.ImageZoom, 50, 300),
+                ImageOffsetX = Math.Clamp(c.ImageOffsetX, -100, 100),
+                ImageOffsetY = Math.Clamp(c.ImageOffsetY, -100, 100),
             };
             ConfigStore.Save(_cfg);
         }
