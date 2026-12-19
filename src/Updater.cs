@@ -129,7 +129,7 @@ public sealed class Updater
     sealed record Asset(string Name, [property: JsonPropertyName("browser_download_url")] string Url, long Size, string? Digest);
     sealed record Release([property: JsonPropertyName("tag_name")] string Tag, string? Body, List<Asset> Assets);
 
-    public async Task CheckAsync()
+    public async Task<bool> CheckAsync()
     {
         try
         {
@@ -158,10 +158,12 @@ public sealed class Updater
                 Error = null;
                 CheckedAt = DateTime.Now;
             }
+            return true;
         }
         catch (Exception ex)
         {
             lock (_lock) { Error = "Couldn't check for updates: " + ex.Message; CheckedAt = DateTime.Now; }
+            return false;
         }
     }
 
@@ -323,18 +325,44 @@ public sealed class Updater
     }
 }
 
-/// <summary>Checks for updates shortly after start, then every 6 hours (if enabled in Settings).</summary>
+/// <summary>
+/// Checks for updates automatically (if enabled in Settings): soon after start, then every hour.
+/// A failed check (often just the network not being up yet right after boot) is retried within minutes
+/// instead of waiting for the next hourly check, and a check also runs when the network comes back
+/// and when the control panel is opened.
+/// </summary>
 public sealed class UpdateChecker(Updater updater, AppConfig cfg) : BackgroundService
 {
+    static readonly TimeSpan Every = TimeSpan.FromHours(1);
+    static readonly SemaphoreSlim Wake = new(0);
+
+    /// <summary>Ask for a check soon (window opened, network back). Ignored if one ran in the last few minutes.</summary>
+    public static void Nudge() { if (Wake.CurrentCount == 0) Wake.Release(); }
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
+        System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += (_, e) => { if (e.IsAvailable) Nudge(); };
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(20), ct);
+            await Task.Delay(TimeSpan.FromSeconds(15), ct);
+            DateTime lastAttempt = DateTime.MinValue;
+            int failures = 0;
+            bool wasOn = cfg.AutoCheckUpdates;
             while (!ct.IsCancellationRequested)
             {
-                if (cfg.AutoCheckUpdates) await updater.CheckAsync();
-                await Task.Delay(TimeSpan.FromHours(6), ct);
+                bool on = cfg.AutoCheckUpdates;
+                var wait = failures == 0 ? Every : TimeSpan.FromMinutes(Math.Min(30, 2 << Math.Min(failures - 1, 4)));
+                bool justTurnedOn = on && !wasOn;
+                wasOn = on;
+                if (on && (justTurnedOn || DateTime.UtcNow - lastAttempt >= wait))
+                {
+                    lastAttempt = DateTime.UtcNow;
+                    bool ok = await updater.CheckAsync();
+                    failures = ok ? 0 : failures + 1;
+                }
+                // Wake up every minute (to notice the setting being turned on), or early when nudged.
+                if (await Wake.WaitAsync(TimeSpan.FromMinutes(1), ct) && on && DateTime.UtcNow - lastAttempt > TimeSpan.FromMinutes(5))
+                    lastAttempt = DateTime.MinValue;
             }
         }
         catch (OperationCanceledException) { }

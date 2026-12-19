@@ -202,6 +202,8 @@ api.MapGet("/screen/preview.png", (ScreenController sc) =>
 
 // In-app updates.
 api.MapGet("/update", (Updater u) => Results.Ok(u.Info()));
+// The control panel calls this when it opens, so a new version shows up right away.
+api.MapPost("/update/nudge", () => { UpdateChecker.Nudge(); return Results.NoContent(); });
 api.MapPost("/update/whatsnew/seen", (Updater u) => { u.WhatsNewSeen(); return Results.NoContent(); });
 api.MapPost("/update/check", async (Updater u) => { await u.CheckAsync(); return Results.Ok(u.Info()); });
 api.MapPost("/update/apply", (Updater u) =>

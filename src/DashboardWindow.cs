@@ -70,7 +70,8 @@ public static class DashboardWindow
         string _trayStyle = "Flag";
         bool _goldTheme;
         readonly Dictionary<string, (float Idle, float Max)> _setpoints = new();
-        DateTime _cfgAt = DateTime.MinValue;
+        DateTime _cfgAt = DateTime.MinValue, _updAt = DateTime.MinValue;
+        string? _updateTag, _notifiedTag;
 
         public Shell(string url, bool startHidden, bool ownsEngine)
         {
@@ -81,6 +82,7 @@ public static class DashboardWindow
 
             _tray = new NotifyIcon { Icon = _appIcon ?? SystemIcons.Application, Text = "Freedom Fan", Visible = true };
             _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowWindow(); };
+            _tray.BalloonTipClicked += (_, _) => ShowWindow();
             _tray.ContextMenuStrip = new ContextMenuStrip();
             _tray.ContextMenuStrip.Opening += (_, _) => BuildMenu();
 
@@ -108,6 +110,8 @@ public static class DashboardWindow
             var m = _tray.ContextMenuStrip!;
             m.Items.Clear();
             m.Items.Add(new ToolStripMenuItem("Open Freedom Fan", null, (_, _) => ShowWindow()) { Font = new Font(m.Font, FontStyle.Bold) });
+            if (_updateTag != null)
+                m.Items.Add(new ToolStripMenuItem($"Update available: {_updateTag} (open to install)", null, (_, _) => ShowWindow()));
 
             var pick = new ToolStripMenuItem("Tray shows");
             var current = CurrentTraySensor();
@@ -167,6 +171,27 @@ public static class DashboardWindow
                     foreach (var k in new[] { "Cpu", "Gpu", "Liquid", "Other" })
                         if (Has(r, k, out var sp)) _setpoints[k] = (Num(sp, "idleC"), Num(sp, "maxC"));
                     _cfgAt = DateTime.UtcNow;
+                }
+
+                if (DateTime.UtcNow - _updAt > TimeSpan.FromSeconds(30))
+                {
+                    _updAt = DateTime.UtcNow;
+                    try
+                    {
+                        using var u = JsonDocument.Parse(await Http.GetStringAsync(_url + "/api/update"));
+                        var ur = u.RootElement;
+                        bool avail = Has(ur, "available", out var av) && av.ValueKind == JsonValueKind.True;
+                        bool busy = Has(ur, "busy", out var bz) && bz.ValueKind == JsonValueKind.True;
+                        _updateTag = avail && !busy ? Str(ur, "latest") : null;
+                        // Pop a notification once per new version, unless the window is already showing it.
+                        if (_updateTag != null && _updateTag != _notifiedTag && _form == null)
+                        {
+                            _notifiedTag = _updateTag;
+                            _tray.ShowBalloonTip(8000, $"Freedom Fan {_updateTag} is available",
+                                $"You have {Str(ur, "current")}. Click here to open Freedom Fan and update with one click.", ToolTipIcon.Info);
+                        }
+                    }
+                    catch { }
                 }
 
                 using var doc = JsonDocument.Parse(await Http.GetStringAsync(_url + "/api/state"));

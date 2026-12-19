@@ -762,6 +762,7 @@ $("#cfgFile").onchange = async (e) => {
 };
 setInterval(pollUpdate, 1000);
 pollUpdate();
+send("POST", "/api/update/nudge").catch(() => {});   // check for a new version now that the window is open
 
 fetch("/api/config").then(r => r.json()).then(cfg => { const t = pick(cfg, "theme"); if (t) applyTheme(t); }).catch(() => { });
 showTab(currentTab);

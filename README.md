@@ -130,7 +130,9 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   `C:\Program Files\FreedomFan`, keeps controlling fans with the window closed, restarts itself if it ever
   crashes, and shows the tray icon at login.
 - **Updates:**
-  - **Update now** appears when a newer build is out (it checks on start and every 6 hours).
+  - **Update now** appears when a newer build is out (it checks shortly after start, every hour, whenever you open the window, and when
+    the network comes back; a failed check is retried within a few minutes). When a new build is found,
+    the tray icon pops a notification. Click it to open Freedom Fan and update.
   - While updating, a progress bar shows the time left: download (from the measured speed), install,
     then the restart, which is timed on your PC so the estimate improves with every update.
   - After the restart, **What's new** lists the changes in every build since the one you had.
