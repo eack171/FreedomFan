@@ -43,7 +43,7 @@ public sealed class FanManager : BackgroundService
     readonly Dictionary<string, Runtime> _rt = new();
     readonly List<string> _deviceErrors = new();
     KrakenBackend? _kraken;
-    DateTime _lastTick = DateTime.UtcNow, _lastCamCheck = DateTime.MinValue;
+    DateTime _lastTick = DateTime.UtcNow, _lastCamCheck = DateTime.MinValue, _lastKrakenRetry = DateTime.UtcNow;
     bool _camRunning;
 
     public History History { get; } = new();
@@ -162,13 +162,23 @@ public sealed class FanManager : BackgroundService
             _log.LogError(ex, "Kraken backend failed");
         }
 
+        EnsureChannels();
+    }
+
+    /// <summary>Adds config + runtime state for any channel that appeared (e.g. Kraken connected late).</summary>
+    void EnsureChannels()
+    {
+        bool added = false;
         foreach (var ch in AllChannels())
         {
             if (!_cfg.Channels.ContainsKey(ch.Id))
+            {
                 _cfg.Channels[ch.Id] = new ChannelConfig { MinPercent = ch.IsPump ? 50 : 20 };
-            _rt[ch.Id] = new Runtime();
+                added = true;
+            }
+            if (!_rt.ContainsKey(ch.Id)) _rt[ch.Id] = new Runtime();
         }
-        ConfigStore.Save(_cfg);
+        if (added) ConfigStore.Save(_cfg);
     }
 
     IEnumerable<IFanChannel> AllChannels() => _backends.SelectMany(b => b.Channels);
@@ -180,6 +190,13 @@ public sealed class FanManager : BackgroundService
         float dt = (float)Math.Clamp((now - _lastTick).TotalSeconds, 0.1, 5);
         _lastTick = now;
 
+        if (_kraken is { Connected: false } && now - _lastKrakenRetry > TimeSpan.FromSeconds(10))
+        {
+            _lastKrakenRetry = now;
+            try { _kraken.TryConnect(); } catch (Exception ex) { _log.LogWarning(ex, "Kraken retry failed"); }
+        }
+        EnsureChannels();
+
         foreach (var b in _backends)
         {
             try { b.Update(); } catch (Exception ex) { _log.LogWarning(ex, "{B} update failed", b.Name); }
@@ -188,7 +205,7 @@ public sealed class FanManager : BackgroundService
         if (now - _lastCamCheck > TimeSpan.FromSeconds(10))
         {
             _lastCamCheck = now;
-            _camRunning = Process.GetProcessesByName("NZXT CAM").Length > 0;
+            _camRunning = KrakenBackend.NzxtProcesses().Count > 0;
         }
 
         var sensors = AllSensors().ToList();
@@ -224,8 +241,9 @@ public sealed class FanManager : BackgroundService
             }
         }
 
-        if (_camRunning && _kraken?.Channels.Count > 0)
-            alerts.Add("NZXT CAM is running. Close it fully (tray icon too) so it doesn't fight FanPilot over the Kraken.");
+        if (_camRunning)
+            alerts.Add("NZXT software is running (" + string.Join(", ", KrakenBackend.NzxtProcesses()) +
+                       "). Quit it from the tray or Task Manager so it doesn't fight FanPilot over the Kraken.");
 
         bool safety = critical || pumpStalled;
 

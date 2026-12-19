@@ -39,6 +39,8 @@ public sealed class KrakenBackend : IHardwareBackend
     readonly List<ITempSensor> _sensors = new();
     HidStream? _stream;
     int _outLen = 64;
+    bool _zeroPrefix;          // some Windows HID stacks want a 0x00 report-id byte in front
+    int _failures;
     readonly object _io = new();
 
     public string Name => DeviceName ?? "NZXT Kraken";
@@ -46,6 +48,7 @@ public sealed class KrakenBackend : IHardwareBackend
     public int? ProductId { get; private set; }
     public string? Firmware { get; private set; }
     public bool Verified { get; private set; }
+    public bool Connected => _stream != null;
     public string? Error { get; private set; }
 
     public IReadOnlyList<IFanChannel> Channels => _channels;
@@ -57,46 +60,114 @@ public sealed class KrakenBackend : IHardwareBackend
 
     public KrakenBackend(Func<AppConfig> cfg, ILogger log) { _cfg = cfg; _log = log; }
 
-    public void Open()
-    {
-        var dev = DeviceList.Local.GetHidDevices(NzxtVid)
-            .Where(d => SafeName(d).Contains("Kraken", StringComparison.OrdinalIgnoreCase) || KnownPids.ContainsKey(d.ProductID))
-            .OrderByDescending(d => KnownPids.ContainsKey(d.ProductID))
-            .FirstOrDefault();
-        if (dev == null) { Error = "No NZXT Kraken found on USB."; return; }
+    public void Open() => TryConnect();
 
+    /// <summary>
+    /// Windows can list one Kraken as several HID interfaces. Try each one (and both report framings)
+    /// until one answers a status request. Safe to call again later, e.g. after NZXT CAM is closed.
+    /// </summary>
+    public bool TryConnect()
+    {
+        if (_stream != null) return true;
+
+        var candidates = DeviceList.Local.GetHidDevices(NzxtVid)
+            .Where(d => KnownPids.ContainsKey(d.ProductID) || SafeName(d).Contains("Kraken", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(d => KnownPids.ContainsKey(d.ProductID))
+            .ThenByDescending(d => SafeLen(d.GetMaxOutputReportLength))
+            .ToList();
+        if (candidates.Count == 0) { Error = "No NZXT Kraken found on USB. Check the pump's USB cable to the motherboard."; return false; }
+
+        var tried = new List<string>();
+        foreach (var dev in candidates)
+        {
+            int outLen = SafeLen(dev.GetMaxOutputReportLength), inLen = SafeLen(dev.GetMaxInputReportLength);
+            string desc = $"0x{dev.ProductID:X4} in={inLen} out={outLen}";
+            if (outLen <= 0 || inLen <= 0) { tried.Add(desc + ": not a control interface"); continue; }
+
+            var oc = new OpenConfiguration();
+            oc.SetOption(OpenOption.Exclusive, false);
+            if (!dev.TryOpen(oc, out var stream)) { tried.Add(desc + ": in use by another program"); continue; }
+            stream.ReadTimeout = 1000;
+            stream.WriteTimeout = 2000;
+
+            foreach (bool zero in new[] { false, true })
+            {
+                _stream = stream; _outLen = outLen; _zeroPrefix = zero;
+                try
+                {
+                    Write(0x70, 0x02, 0x01, 0xB8, 0x01);
+                    Write(0x70, 0x01);
+                    Write(0x74, 0x01);
+                    if (ReadUntil(0x75, 0x01, out _) != null)
+                    {
+                        OnConnected(dev);
+                        return true;
+                    }
+                    tried.Add($"{desc}{(zero ? " (00 prefix)" : "")}: no reply");
+                }
+                catch (Exception ex)
+                {
+                    tried.Add($"{desc}{(zero ? " (00 prefix)" : "")}: {ex.Message}");
+                }
+            }
+            _stream = null;
+            try { stream.Dispose(); } catch { }
+        }
+
+        var nzxt = NzxtProcesses();
+        Error = "Found the Kraken but it didn't answer. " +
+                (nzxt.Count > 0 ? $"NZXT software is still running ({string.Join(", ", nzxt)}): quit it from the tray or Task Manager. " : "") +
+                "FanPilot keeps retrying every 10 s. Details: " + string.Join(" | ", tried);
+        _log.LogWarning("Kraken connect failed: {Err}", Error);
+        return false;
+    }
+
+    void OnConnected(HidDevice dev)
+    {
         ProductId = dev.ProductID;
         Verified = KnownPids.TryGetValue(dev.ProductID, out var known);
         DeviceName = known ?? SafeName(dev);
+        _failures = 0;
+        Error = null;
 
-        var cfg = new OpenConfiguration();
-        cfg.SetOption(OpenOption.Exclusive, false);
-        if (!dev.TryOpen(cfg, out _stream))
+        try
         {
-            Error = "Couldn't open the Kraken. Close NZXT CAM (including its tray icon) and restart FanPilot.";
-            return;
+            Write(0x10, 0x01);
+            var fw = ReadUntil(0x11, 0x01, out var o);
+            if (fw != null) Firmware = $"{fw[o + 17]}.{fw[o + 18]}.{fw[o + 19]}";
         }
-        _stream.ReadTimeout = 500;
-        _stream.WriteTimeout = 500;
-        _outLen = Math.Max(64, dev.GetMaxOutputReportLength());
-
-        Write(0x70, 0x02, 0x01, 0xB8, 0x01);
-        Write(0x70, 0x01);
-        Write(0x10, 0x01);
-        var fw = ReadUntil(0x11, 0x01, out var o);
-        if (fw != null) Firmware = $"{fw[o + 17]}.{fw[o + 18]}.{fw[o + 19]}";
+        catch { }
 
         bool canControl = Verified || _cfg().AllowUnknownKraken;
         if (!canControl)
             Error = $"Unrecognised Kraken (USB id 0x{dev.ProductID:X4}). Showing readings only. " +
                     "Turn on 'Allow unknown Kraken' in Settings to try controlling it.";
 
-        _sensors.Add(new LiquidSensor(this));
-        _channels.Add(new KrakenChannel(this, channel: 0x01, isPump: true, canControl));
-        _channels.Add(new KrakenChannel(this, channel: 0x02, isPump: false, canControl));
-        _log.LogInformation("Kraken: {Name} pid=0x{Pid:X4} fw={Fw} verified={V}", DeviceName, ProductId, Firmware, Verified);
+        if (_channels.Count == 0)
+        {
+            _sensors.Add(new LiquidSensor(this));
+            _channels.Add(new KrakenChannel(this, channel: 0x01, isPump: true, canControl));
+            _channels.Add(new KrakenChannel(this, channel: 0x02, isPump: false, canControl));
+        }
+        foreach (var c in _channels.OfType<KrakenChannel>()) c.ResetWriteState();
+        _log.LogInformation("Kraken: {Name} pid=0x{Pid:X4} fw={Fw} verified={V} zeroPrefix={Z}",
+            DeviceName, ProductId, Firmware, Verified, _zeroPrefix);
         Update();
     }
+
+    public static List<string> NzxtProcesses()
+    {
+        try
+        {
+            return System.Diagnostics.Process.GetProcesses()
+                .Select(p => p.ProcessName)
+                .Where(n => n.Contains("NZXT", StringComparison.OrdinalIgnoreCase) || n.Equals("CAM", StringComparison.OrdinalIgnoreCase))
+                .Distinct().ToList();
+        }
+        catch { return new(); }
+    }
+
+    static int SafeLen(Func<int> f) { try { return f(); } catch { return 0; } }
 
     public void Update()
     {
@@ -105,18 +176,25 @@ public sealed class KrakenBackend : IHardwareBackend
         {
             Write(0x74, 0x01);
             var r = ReadUntil(0x75, 0x01, out var o);
-            if (r == null) { LiquidC = null; return; }
+            if (r == null) throw new TimeoutException("no status reply");
             LiquidC = r[o + 15] + r[o + 16] / 10f;
             PumpRpm = r[o + 17] | (r[o + 18] << 8);
             PumpDuty = r[o + 19];
             FanRpm = r[o + 23] | (r[o + 24] << 8);
             FanDuty = r[o + 25];
-            Error = Error?.StartsWith("Lost") == true ? null : Error;
+            _failures = 0;
+            if (Error?.StartsWith("Lost") == true) Error = null;
         }
         catch (Exception ex)
         {
-            LiquidC = null; PumpRpm = null; FanRpm = null;
+            LiquidC = null; PumpRpm = null; FanRpm = null; PumpDuty = null; FanDuty = null;
             Error = "Lost contact with the Kraken: " + ex.Message;
+            // After a few misses, drop the connection so the retry loop reconnects cleanly.
+            if (++_failures >= 5)
+            {
+                try { _stream.Dispose(); } catch { }
+                _stream = null;
+            }
         }
     }
 
@@ -156,7 +234,8 @@ public sealed class KrakenBackend : IHardwareBackend
         lock (_io)
         {
             var buf = new byte[_outLen];
-            Array.Copy(data, buf, Math.Min(data.Length, buf.Length));
+            int at = _zeroPrefix ? 1 : 0;
+            Array.Copy(data, 0, buf, at, Math.Min(data.Length, buf.Length - at));
             _stream!.Write(buf);
         }
     }
@@ -215,9 +294,11 @@ public sealed class KrakenBackend : IHardwareBackend
         public int? Rpm => isPump ? k.PumpRpm : k.FanRpm;
         public float? DutyPercent => isPump ? k.PumpDuty : k.FanDuty;
 
+        public void ResetWriteState() { _lastDuty = -1; _system = false; _lastWrite = DateTime.MinValue; }
+
         public void SetDuty(float percent)
         {
-            if (!canControl) return;
+            if (!canControl || !k.Connected) return;
             int d = (int)MathF.Round(Math.Clamp(percent, 0, 100));
             var now = DateTime.UtcNow;
             bool bigJumpUp = d - _lastDuty >= 10;
@@ -229,7 +310,7 @@ public sealed class KrakenBackend : IHardwareBackend
 
         public void ReleaseToSystem()
         {
-            if (!canControl || _system) return;
+            if (!canControl || _system || !k.Connected) return;
             k.SendSystemCurve(channel, isPump);
             _system = true; _lastDuty = -1; _lastWrite = DateTime.UtcNow;
         }

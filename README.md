@@ -1,7 +1,8 @@
 # FanPilot: milestone 1
 
 A lightweight fan controller for Windows: motherboard fan headers + NZXT Kraken (pump and radiator fans),
-with a local dashboard at http://127.0.0.1:8737.
+with its own control-panel window. Everything stays on your PC: the panel talks to the fan service
+over 127.0.0.1, which nothing outside your computer can reach.
 
 ## What's in this milestone
 - Background service (runs as a Windows service or from an admin terminal)
@@ -25,8 +26,8 @@ Alternative: push this folder to a GitHub repo and GitHub builds the exe for you
 
 ## First test run
 1. **Fully close NZXT CAM**, including its tray icon. CAM locks the Kraken.
-2. Double-click **FanPilot.exe** and accept the admin prompt. A console window opens and the dashboard
-   opens in your browser at http://127.0.0.1:8737. Closing the console window stops FanPilot.
+2. Double-click **FanPilot.exe** and accept the admin prompt. The control panel opens in FanPilot's
+   own window (no browser). Closing the window stops FanPilot and hands the fans back to BIOS/Kraken.
 
 On first run **every fan starts in System mode**, so FanPilot only watches. Check that:
 - your CPU, GPU and **Kraken · Liquid** temps show up
@@ -42,8 +43,8 @@ From an admin terminal next to the exe:
 FanPilot.exe --install
 ```
 This copies the exe to `C:\Program Files\FanPilot`, installs it as a Windows service (restarted
-automatically if it ever crashes) and opens the dashboard. Double-clicking FanPilot.exe later just
-opens the dashboard. Remove with `FanPilot.exe --uninstall`.
+automatically if it ever crashes) and opens the control panel. After that, fans stay controlled with the
+window closed, and double-clicking FanPilot.exe just opens the control panel. Remove with `FanPilot.exe --uninstall`.
 Settings live in `C:\ProgramData\FanPilot\config.json`.
 
 ## How the Kraken is kept safe

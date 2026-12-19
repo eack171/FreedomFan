@@ -22,8 +22,7 @@ public static class ServiceInstaller
             {
                 Sc($"delete {Name}");
                 try { Directory.Delete(InstallDir, recursive: true); } catch { }
-                Console.WriteLine("FanPilot removed. Fans are back under BIOS / Kraken control.");
-                Console.WriteLine($"Your settings are kept in {ConfigStore.Dir}.");
+                DashboardWindow.Message($"FanPilot removed. Fans are back under BIOS / Kraken control.\n\nYour settings are kept in {ConfigStore.Dir}.");
                 return 0;
             }
 
@@ -42,14 +41,25 @@ public static class ServiceInstaller
             }
             Sc($"start {Name}");
 
-            Console.WriteLine("FanPilot installed and running. It starts with Windows.");
-            Console.WriteLine("Dashboard: http://127.0.0.1:8737");
-            try { Process.Start(new ProcessStartInfo("http://127.0.0.1:8737") { UseShellExecute = true }); } catch { }
+            DashboardWindow.Message("FanPilot is installed and running in the background. It starts with Windows.\n\n" +
+                                    "Double-click FanPilot.exe any time to open the control panel.");
+            // Give the service a moment to start listening before opening the window.
+            for (int i = 0; i < 40; i++)
+            {
+                try
+                {
+                    using var probe = new System.Net.Sockets.TcpClient();
+                    if (probe.ConnectAsync("127.0.0.1", 8737).Wait(250) && probe.Connected) break;
+                }
+                catch { }
+                Thread.Sleep(250);
+            }
+            DashboardWindow.Run("http://127.0.0.1:8737");
             return 0;
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine("Install failed: " + ex.Message);
+            DashboardWindow.Message("Install failed: " + ex.Message, error: true);
             return 1;
         }
     }

@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>FanPilot</RootNamespace>
@@ -29,8 +31,16 @@
     <!-- Direct USB HID access to the NZXT Kraken -->
     <PackageReference Include="HidSharp" Version="2.6.4" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.*" />
+    <!-- Native app window for the dashboard (uses the WebView2 runtime built into Windows 10/11). -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
     <!-- Dashboard is baked into the exe. -->
     <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="8.0.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Keep WinForms names (Control, Timer...) out of the global namespace. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
   </ItemGroup>
 
   <ItemGroup>

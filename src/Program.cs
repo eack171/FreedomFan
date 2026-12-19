@@ -8,12 +8,13 @@ using FanPilot.Control;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting.WindowsServices;
 
-// FanPilot service: runs the fan loop and serves the dashboard on http://127.0.0.1:8737
-//   FanPilot.exe               run now (dashboard opens in your browser)
+// FanPilot: the fan loop plus a local-only control panel (127.0.0.1 = this PC, never the internet).
+//   FanPilot.exe               run now; the control panel opens in FanPilot's own window
 //   FanPilot.exe --install     install as a Windows service that starts with Windows
 //   FanPilot.exe --uninstall   remove the service
 
 const int Port = 8737;
+var url = $"http://127.0.0.1:{Port}";
 
 if (args.Contains("--install", StringComparer.OrdinalIgnoreCase) ||
     args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase))
@@ -21,7 +22,7 @@ if (args.Contains("--install", StringComparer.OrdinalIgnoreCase) ||
     Environment.Exit(ServiceInstaller.Run(args));
 }
 
-// Already running (e.g. the service is installed)? Just open the dashboard instead of starting a second copy.
+// Already running (e.g. the service is installed)? Just open the window instead of starting a second copy.
 if (!WindowsServiceHelpers.IsWindowsService())
 {
     try
@@ -29,7 +30,7 @@ if (!WindowsServiceHelpers.IsWindowsService())
         using var probe = new System.Net.Sockets.TcpClient();
         if (probe.ConnectAsync("127.0.0.1", Port).Wait(300) && probe.Connected)
         {
-            Process.Start(new ProcessStartInfo($"http://127.0.0.1:{Port}") { UseShellExecute = true });
+            DashboardWindow.Run(url);
             return;
         }
     }
@@ -75,12 +76,6 @@ var dashboard = new ManifestEmbeddedFileProvider(typeof(FanManager).Assembly, "w
 app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = dashboard });
 app.UseStaticFiles(new StaticFileOptions { FileProvider = dashboard });
 
-// Double-clicked (not running as the service): open the dashboard once it's up.
-if (!WindowsServiceHelpers.IsWindowsService())
-    app.Lifetime.ApplicationStarted.Register(() =>
-    {
-        try { Process.Start(new ProcessStartInfo($"http://127.0.0.1:{Port}") { UseShellExecute = true }); } catch { }
-    });
 app.UseWebSockets();
 
 var api = app.MapGroup("/api");
@@ -119,4 +114,21 @@ app.Map("/ws", async (HttpContext ctx, FanManager m) =>
     }
 });
 
-app.Run();
+if (WindowsServiceHelpers.IsWindowsService())
+{
+    app.Run();
+}
+else
+{
+    // Double-clicked: run the fan loop in this process while the window is open.
+    // Closing the window stops FanPilot and hands every fan back to BIOS / Kraken control.
+    // (Install the service to keep FanPilot running with the window closed.)
+    try { app.Start(); }
+    catch (Exception ex)
+    {
+        DashboardWindow.Message("FanPilot couldn't start: " + ex.Message, error: true);
+        return;
+    }
+    DashboardWindow.Run(url);
+    app.StopAsync().GetAwaiter().GetResult();
+}
