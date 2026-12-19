@@ -327,7 +327,7 @@ $("#screenBright").oninput = (e) => $("#screenBrightVal").textContent = e.target
 $("#screenBright").onchange = (e) => putScreen({ brightness: +e.target.value });
 $("#screenOverlay").onchange = (e) => putScreen({ overlaySensorId: e.target.value });
 $("#screenFps").onchange = (e) => putScreen({ maxFps: +e.target.value });
-$("#screenUpload").onclick = () => $("#screenFile").click();
+$("#screenUpload").onclick = () => chooseFile("screen", $("#screenFile"));
 $("#screenFile").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f) return;
@@ -370,7 +370,32 @@ $("#checkNow").onclick = async () => {
     showUpdate(await r.json());
   } catch (e) { $("#versionNote").textContent = "Couldn't check: " + e.message; }
 };
-$("#installFile").onclick = () => $("#exeFile").click();
+const inApp = !!window.chrome?.webview;
+function chooseFile(kind, input) {
+  if (inApp) window.chrome.webview.postMessage({ type: "pickFile", kind });
+  else input.click();
+}
+window.chrome?.webview?.addEventListener("message", (e) => {
+  const m = e.data;
+  if (!m || (m.type !== "fileStarted" && m.type !== "fileResult") || m.cancelled) return;
+  if (m.kind === "update") {
+    if (m.type === "fileStarted") {
+      dlg.close("cancel"); applying = true;
+      $("#updateBar").hidden = false; $("#updateNow").hidden = true;
+      $("#updateText").textContent = `Installing ${m.file}…`;
+    } else if (m.error) $("#updateText").textContent = "Couldn't install: " + m.error;
+    else $("#updateText").textContent = "Restarting with the new version…";
+  } else if (m.kind === "restore" && m.type === "fileResult") {
+    if (m.error) alert("Couldn't restore: " + m.error);
+    else { alert("Settings restored."); dlg.close("cancel"); }
+  } else if (m.kind === "backup" && m.type === "fileResult") {
+    alert(m.error ? "Couldn't save the backup: " + m.error : `Settings saved to ${m.file}.`);
+  } else if (m.kind === "screen") {
+    if (m.type === "fileStarted") $("#uploadInfo").textContent = `Uploading ${m.file}…`;
+    else { if (m.error) alert("Couldn't use that picture: " + m.error); pollScreen(); }
+  }
+});
+$("#installFile").onclick = () => chooseFile("update", $("#exeFile"));
 $("#exeFile").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f) return;
@@ -380,11 +405,11 @@ $("#exeFile").onchange = async (e) => {
   $("#updateBar").hidden = false; $("#updateNow").hidden = true; $("#updateText").textContent = "Uploading…";
   try {
     const r = await fetch("/api/update/upload", { method: "POST", headers: { "X-FanPilot": "1", "Content-Type": "application/octet-stream" }, body: f });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
+    if (!r.ok) throw new Error(await r.text() || r.status);
   } catch (err) { $("#updateText").textContent = "Couldn't install: " + err.message; }
 };
-$("#backupCfg").onclick = () => { location.href = "/api/config/export"; };
-$("#restoreCfg").onclick = () => $("#cfgFile").click();
+$("#backupCfg").onclick = () => { if (inApp) window.chrome.webview.postMessage({ type: "pickFile", kind: "backup" }); else location.href = "/api/config/export"; };
+$("#restoreCfg").onclick = () => chooseFile("restore", $("#cfgFile"));
 $("#cfgFile").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f || !confirm(`Restore settings from ${f.name}? This replaces your current settings.`)) return;

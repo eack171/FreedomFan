@@ -65,6 +65,8 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 });
 builder.Host.UseWindowsService(o => o.ServiceName = "FreedomFan");
 builder.WebHost.UseUrls($"http://127.0.0.1:{Port}");
+// Local-only server: allow big uploads (update exe ≈ 85 MB, GIFs).
+builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 300L * 1024 * 1024);
 // Only answer requests addressed to this machine by name (blocks DNS-rebinding tricks from web pages).
 builder.Configuration["AllowedHosts"] = "127.0.0.1;localhost";
 builder.Logging.AddEventLog(o => o.SourceName = "Freedom Fan");
@@ -138,17 +140,20 @@ api.MapPut("/screen", (FanManager m, ScreenController sc, ScreenConfig c) =>
 });
 api.MapPost("/screen/upload", async (HttpContext ctx, FanManager m, ScreenController sc) =>
 {
-    var limit = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
-    if (limit != null) limit.MaxRequestBodySize = 40L * 1024 * 1024;
-    using var ms = new MemoryStream();
-    await ctx.Request.Body.CopyToAsync(ms);
-    var err = sc.SetUpload(ms.ToArray());
-    if (err != null) return Results.BadRequest(err);
-    var c = m.GetScreenConfig();
-    c.Mode = ScreenMode.Image;
-    m.UpdateScreenConfig(c);
-    sc.Changed();
-    return Results.NoContent();
+    try
+    {
+        using var ms = new MemoryStream();
+        await ctx.Request.Body.CopyToAsync(ms);
+        if (ms.Length == 0) return Fail("Screen upload", "The file arrived empty.");
+        var err = sc.SetUpload(ms.ToArray());
+        if (err != null) return Fail("Screen upload", err);
+        var c = m.GetScreenConfig();
+        c.Mode = ScreenMode.Image;
+        m.UpdateScreenConfig(c);
+        sc.Changed();
+        return Results.NoContent();
+    }
+    catch (Exception ex) { return Fail("Screen upload", ex); }
 });
 api.MapGet("/screen/preview.png", (ScreenController sc) =>
     sc.PreviewPng() is { } png ? Results.File(png, "image/png") : Results.NoContent());
@@ -165,19 +170,19 @@ api.MapPost("/update/apply", (Updater u) =>
 // Install a FreedomFan.exe the user picked (raw file bytes in the request body).
 api.MapPost("/update/upload", async (HttpContext ctx, Updater u) =>
 {
-    var limit = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
-    if (limit != null) limit.MaxRequestBodySize = 300L * 1024 * 1024;
     try
     {
         await using (var f = File.Create(Updater.IncomingPath))
             await ctx.Request.Body.CopyToAsync(f);
+        if (new FileInfo(Updater.IncomingPath).Length < 1024 * 1024) return Fail("Update from file", "The file arrived incomplete.");
     }
-    catch (Exception ex) { return Results.Problem("Couldn't receive the file: " + ex.Message); }
+    catch (Exception ex) { return Fail("Update from file", ex); }
     _ = Task.Run(() => u.InstallUploadedAsync(() => app.StopAsync()));
     return Results.Accepted();
 });
 
 // Settings backup / restore.
+api.MapGet("/errors", () => Results.Text(ErrorLog.Recent()));
 api.MapGet("/config/export", (FanManager m) =>
 {
     var json = JsonSerializer.SerializeToUtf8Bytes(m.GetConfig(), new JsonSerializerOptions { WriteIndented = true });
@@ -189,11 +194,12 @@ api.MapPost("/config/import", async (HttpContext ctx, FanManager m) =>
     {
         var cfg = await JsonSerializer.DeserializeAsync<AppConfig>(ctx.Request.Body,
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } });
-        if (cfg == null) return Results.BadRequest("Empty file.");
+        if (cfg == null) return Fail("Restore settings", "The file is empty.");
         m.ImportConfig(cfg);
         return Results.NoContent();
     }
-    catch (JsonException) { return Results.BadRequest("That isn't a Freedom Fan settings file."); }
+    catch (JsonException) { return Fail("Restore settings", "That isn't a Freedom Fan settings file."); }
+    catch (Exception ex) { return Fail("Restore settings", ex); }
 });
 
 // "Start with Windows": installs / enables the background service.
@@ -268,6 +274,14 @@ else
     DashboardWindow.Run(url, startHidden: trayOnly, ownsEngine: true);
     app.StopAsync().GetAwaiter().GetResult();
     GC.KeepAlive(uiMutex);
+}
+
+// Readable failure for the control panel (plain text), also kept for "Copy diagnostics".
+static IResult Fail(string where, object problem)
+{
+    var msg = problem is Exception ex ? ex.Message : problem.ToString()!;
+    if (problem is Exception e) ErrorLog.Add(where, e); else ErrorLog.Add($"{where}: {msg}");
+    return Results.Text(msg, "text/plain", statusCode: 400);
 }
 
 record AutoStartRequest(bool Enabled);

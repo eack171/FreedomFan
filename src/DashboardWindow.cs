@@ -319,7 +319,7 @@ public static class DashboardWindow
                         if (!e.Uri.StartsWith(_url, StringComparison.OrdinalIgnoreCase)) e.Cancel = true;
                     };
                     web.CoreWebView2.DocumentTitleChanged += (_, _) => form.Text = web.CoreWebView2.DocumentTitle;
-                    web.CoreWebView2.WebMessageReceived += (_, e) => OnPageMessage(e.WebMessageAsJson);
+                    web.CoreWebView2.WebMessageReceived += (_, e) => OnPageMessage(e.WebMessageAsJson, web);
 
                     web.Source = new Uri(_url);
                 }
@@ -337,13 +337,14 @@ public static class DashboardWindow
         }
 
         /// <summary>Messages from the control panel page that need to run in your user session.</summary>
-        void OnPageMessage(string json)
+        void OnPageMessage(string json, WebView2 web)
         {
             try
             {
                 using var doc = JsonDocument.Parse(json);
                 var r = doc.RootElement;
                 var type = r.GetProperty("type").GetString();
+                if (type == "pickFile") { _ = PickAndSend(web, r.GetProperty("kind").GetString()!); return; }
                 if (type == "autostart") TrayTask.Set(r.GetProperty("enabled").GetBoolean());
                 if (type == "settingsChanged") { _cfgAt = DateTime.MinValue; _ = RefreshAsync(); }
             }
@@ -352,6 +353,85 @@ public static class DashboardWindow
                 MessageBox.Show("Couldn't update the tray-at-login setting: " + ex.Message, "Freedom Fan",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        /// <summary>
+        /// File uploads go through Windows' own Open dialog: this process reads the file and hands it to the
+        /// fan service directly, then tells the page how it went.
+        /// </summary>
+        async Task PickAndSend(WebView2 web, string kind)
+        {
+            if (kind == "backup") { await SaveBackup(web); return; }
+            (string title, string filter, string endpoint, string type) = kind switch
+            {
+                "update" => ("Choose the new FreedomFan.exe", "Freedom Fan (*.exe)|*.exe", "/api/update/upload", "application/octet-stream"),
+                "restore" => ("Choose a Freedom Fan settings backup", "Settings backup (*.json)|*.json|All files|*.*", "/api/config/import", "application/json"),
+                "screen" => ("Choose a picture or GIF for the Kraken screen",
+                             "Pictures and GIFs|*.png;*.jpg;*.jpeg;*.gif;*.bmp|All files|*.*", "/api/screen/upload", "application/octet-stream"),
+                _ => ("", "", "", ""),
+            };
+            if (endpoint == "") return;
+
+            string? file = null, error = null;
+            using (var dlg = new OpenFileDialog { Title = title, Filter = filter, RestoreDirectory = true })
+            {
+                if (dlg.ShowDialog(_form) != DialogResult.OK) { Reply(web, kind, null, null, cancelled: true); return; }
+                file = dlg.FileName;
+            }
+            var name = Path.GetFileName(file);
+            if (kind == "update" && MessageBox.Show(_form, $"Install {name}?\n\nFreedom Fan restarts and keeps your settings.",
+                    "Freedom Fan", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+            { Reply(web, kind, null, null, cancelled: true); return; }
+            if (kind == "restore" && MessageBox.Show(_form, $"Restore settings from {name}?\n\nThis replaces your current settings.",
+                    "Freedom Fan", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+            { Reply(web, kind, null, null, cancelled: true); return; }
+
+            Post(web, new { type = "fileStarted", kind, file = name });
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(file);
+                using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+                using var req = new HttpRequestMessage(HttpMethod.Post, _url + endpoint) { Content = new ByteArrayContent(bytes) };
+                req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(type);
+                req.Headers.Add("X-FanPilot", "1");
+                using var resp = await http.SendAsync(req);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    var text = await resp.Content.ReadAsStringAsync();
+                    error = string.IsNullOrWhiteSpace(text) ? $"Freedom Fan answered with error {(int)resp.StatusCode}." : text.Trim('"');
+                }
+            }
+            catch (HttpRequestException) when (kind == "update") { /* the service is restarting into the new version */ }
+            catch (Exception ex) { error = ex.Message; }
+            Reply(web, kind, name, error, cancelled: false);
+        }
+
+        async Task SaveBackup(WebView2 web)
+        {
+            using var dlg = new SaveFileDialog
+            {
+                Title = "Save Freedom Fan settings",
+                Filter = "Settings backup (*.json)|*.json",
+                FileName = $"FreedomFan-settings-{DateTime.Now:yyyy-MM-dd}.json",
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            };
+            if (dlg.ShowDialog(_form) != DialogResult.OK) return;
+            string? error = null;
+            try
+            {
+                var bytes = await Http.GetByteArrayAsync(_url + "/api/config/export");
+                await File.WriteAllBytesAsync(dlg.FileName, bytes);
+            }
+            catch (Exception ex) { error = ex.Message; }
+            Reply(web, "backup", Path.GetFileName(dlg.FileName), error, cancelled: false);
+        }
+
+        static void Reply(WebView2 web, string kind, string? file, string? error, bool cancelled) =>
+            Post(web, new { type = "fileResult", kind, file, error, cancelled });
+
+        static void Post(WebView2 web, object msg)
+        {
+            try { web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(msg)); } catch { }
         }
 
         void ExitAll()

@@ -142,6 +142,7 @@ public sealed class FanManager : BackgroundService
             foreach (var e in _deviceErrors) sb.AppendLine("Startup error: " + e);
             foreach (var ch in AllChannels()) sb.AppendLine($"Channel {ch.Id} '{ch.DefaultName}' controllable={ch.Controllable} rpm={ch.Rpm} duty={ch.DutyPercent}");
             foreach (var se in AllSensors()) sb.AppendLine($"Sensor {se.Id} '{se.Name}' {se.Kind} {se.ValueC}");
+            sb.AppendLine(ErrorLog.Recent());
             return sb.ToString();
         }
     }

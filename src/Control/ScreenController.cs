@@ -49,7 +49,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
             Changed();
             return null;
         }
-        catch (Exception ex) { return "That file couldn't be used: " + ex.Message; }
+        catch (Exception ex) { ErrorLog.Add("Screen picture", ex); return "That file couldn't be used: " + ex.Message; }
     }
 
     public byte[]? PreviewPng()
@@ -209,6 +209,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
             catch (Exception ex)
             {
                 Error = ex.Message;
+                if (_lastLoggedError != ex.Message) { ErrorLog.Add("Kraken screen", ex); _lastLoggedError = ex.Message; }
                 log.LogWarning(ex, "Screen update failed");
                 _bulk?.Dispose(); _bulk = null; _sentOnce = false;
                 await Delay(3000, ct);
@@ -220,7 +221,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         _bulk?.Dispose();
     }
 
-    string? _lastOverlay;
+    string? _lastOverlay, _lastLoggedError;
     DateTime _lastStaticSent = DateTime.MinValue;
 
     static async Task Delay(int ms, CancellationToken ct)

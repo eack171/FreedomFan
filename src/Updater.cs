@@ -184,6 +184,7 @@ public sealed class Updater
             if (swapped && !File.Exists(exe) && File.Exists(old)) { try { File.Move(old, exe); } catch { } }
             try { File.Delete(IncomingPath); } catch { }
             lock (_lock) { Error = "Update failed: " + ex.Message; Status = null; Busy = false; }
+            ErrorLog.Add("Install update", ex);
         }
     }
 
