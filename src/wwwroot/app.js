@@ -106,7 +106,7 @@ async function send(method, url, body) {
     method, headers: { "Content-Type": "application/json", [TOKEN_HEADER]: TOKEN },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!r.ok) throw new Error(`${method} ${url} → ${r.status}`);
+  if (!r.ok) throw new Error((await r.text().catch(() => "")) || `${method} ${url} → ${r.status}`);
 }
 const patch = (p) => send("PUT", "/api/channel", p).catch(err => console.error(err));
 
@@ -146,8 +146,9 @@ function render(s) {
     const have = [...box.querySelectorAll(":scope > .fan")];
     if (want.some((el, i) => have[i] !== el)) want.forEach(el => box.appendChild(el));
   }
-  const tucked = s.channels.filter(c => c.hidden || isUnused(c));
-  s.channels.forEach(c => { const k = cards.get(c.id); if (k) { k.el.hidden = !showUnused && tucked.includes(c); k.el.classList.toggle("tucked", tucked.includes(c)); } });
+  const followers = applyGroups(s);
+  const tucked = s.channels.filter(c => !followers.has(c.id) && (c.hidden || isUnused(c)));
+  s.channels.forEach(c => { const k = cards.get(c.id); if (k) { k.el.hidden = followers.has(c.id) || (!showUnused && tucked.includes(c)); k.el.classList.toggle("tucked", tucked.includes(c)); } });
   const tb = $("#toggleUnused");
   tb.hidden = tucked.length === 0;
   tb.textContent = showUnused ? "Hide them again" : `Show ${tucked.length} hidden fan${tucked.length === 1 ? "" : "s"}`;
@@ -156,6 +157,7 @@ function render(s) {
   renderLearning(s);
   updateKrakenTab(s);
   updateHealthTab(s);
+  for (const b of $("#profileSeg").children) b.classList.toggle("on", b.dataset.p === (s.profile || "Balanced"));
   const sp = $("#schedulePill");
   sp.hidden = !s.activeSchedule;
   if (s.activeSchedule) sp.textContent = "🕑 " + s.activeSchedule;
@@ -204,12 +206,21 @@ function renderFan(c) {
   $(".duty", el).textContent = c.duty != null ? Math.round(c.duty) : "–";
   $(".badge", el).textContent = c.override ? "⚠ " + c.override + ": 100%" : "";
 
+  const mode = modeOf(c);
   el.querySelectorAll(".seg.mode button").forEach(b => {
-    b.classList.toggle("on", b.dataset.mode === c.mode);
-    b.disabled = !c.controllable;
+    b.classList.toggle("on", b.dataset.mode === mode);
+    b.disabled = !c.controllable || (b.dataset.mode === "Curve" && c.isPump && false);
   });
   $(".manualRow", el).hidden = c.mode !== "Manual";
   $(".autoRow", el).hidden = c.mode !== "Auto";
+  const cb = $(".curveBox", el);
+  cb.hidden = mode !== "Curve";
+  if (mode === "Curve" && !card.curveDrag) {
+    const t = curveTemp(c), sig = JSON.stringify(c.curve) + "|" + (t != null ? Math.round(t) : "") + "|" + c.minPercent;
+    if (card.curveSig !== sig) { card.curveSig = sig; drawCurve(card, c); }
+  } else if (mode !== "Curve") card.curveSig = null;
+  $(".linkBtn", el).hidden = c.isPump || !c.controllable;
+  $(".linkBtn", el).textContent = c.group ? "Linked…" : "Link…";
   $(".sysNote", el).hidden = c.mode !== "System";
   $(".sysNote", el).textContent = !c.controllable ? "Read-only on this device."
     : c.id.startsWith("kraken/") ? "Kraken runs its own built-in curve." : "BIOS fan curve is in control.";
@@ -257,6 +268,129 @@ function curveSvg(cal) {
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><title>RPM at each speed setting</title>
     <path d="${line} L${X(pts[pts.length - 1].percent)},${H - 4} L${X(pts[0].percent)},${H - 4} Z" fill="var(--accent)" opacity=".15"/>
     <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="1.6"/>${stop}</svg>`;
+}
+
+// ---------- custom curve ----------
+const modeOf = (c) => c.mode === "Auto" && c.curve?.length >= 2 ? "Curve" : c.mode;
+function defaultCurve(c) {
+  const m = Math.max(c.minPercent || 0, c.isPump ? 30 : 20);
+  return [{ tempC: 30, percent: m }, { tempC: 50, percent: Math.max(m, 40) }, { tempC: 65, percent: Math.max(m, 65) }, { tempC: 80, percent: 100 }];
+}
+const CV = { W: 280, H: 150, L: 30, R: 8, T: 8, B: 22, tMin: 20, tMax: 100 };
+const cvX = (t) => CV.L + (t - CV.tMin) / (CV.tMax - CV.tMin) * (CV.W - CV.L - CV.R);
+const cvY = (p) => CV.T + (1 - p / 100) * (CV.H - CV.T - CV.B);
+const cvT = (x) => CV.tMin + (x - CV.L) / (CV.W - CV.L - CV.R) * (CV.tMax - CV.tMin);
+const cvP = (y) => (1 - (y - CV.T) / (CV.H - CV.T - CV.B)) * 100;
+function curveTemp(c) {
+  // the hottest-relative source isn't known here; show the first followed sensor's temperature
+  const id = c.effectiveSources?.[0] || c.effectiveSource;
+  return state?.sensors?.find(x => x.id === id)?.value;
+}
+function drawCurve(card, c, pts) {
+  pts = pts || (c.curve?.length >= 2 ? c.curve : defaultCurve(c)).map(p => ({ tempC: p.tempC, percent: p.percent }));
+  card.curvePts = pts;
+  const box = $(".curveBox", card.el);
+  const t = curveTemp(c);
+  const grid = [20, 40, 60, 80, 100].map(v => `<line x1="${cvX(v)}" x2="${cvX(v)}" y1="${CV.T}" y2="${CV.H - CV.B}" class="cg"/><text x="${cvX(v)}" y="${CV.H - 6}" class="cl" text-anchor="middle">${v}°</text>`).join("")
+    + [0, 50, 100].map(v => `<line x1="${CV.L}" x2="${CV.W - CV.R}" y1="${cvY(v)}" y2="${cvY(v)}" class="cg"/><text x="${CV.L - 4}" y="${cvY(v) + 3}" class="cl" text-anchor="end">${v}%</text>`).join("");
+  const min = c.minPercent || 0;
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${cvX(p.tempC).toFixed(1)},${cvY(Math.max(p.percent, min)).toFixed(1)}`).join(" ");
+  const ext = `M${CV.L},${cvY(Math.max(pts[0].percent, min))} L${cvX(pts[0].tempC)},${cvY(Math.max(pts[0].percent, min))} M${cvX(pts[pts.length - 1].tempC)},${cvY(pts[pts.length - 1].percent)} L${CV.W - CV.R},${cvY(pts[pts.length - 1].percent)}`;
+  box.innerHTML = `<svg viewBox="0 0 ${CV.W} ${CV.H}" class="curve-svg">
+    ${grid}
+    ${min > 0 ? `<rect x="${CV.L}" y="${cvY(min)}" width="${CV.W - CV.L - CV.R}" height="${cvY(0) - cvY(min)}" class="cmin"><title>Below this fan's minimum (${Math.round(min)}%)</title></rect>` : ""}
+    <path d="${ext}" class="cext"/><path d="${line}" class="cline"/>
+    ${t != null && t >= CV.tMin && t <= CV.tMax ? `<line x1="${cvX(t)}" x2="${cvX(t)}" y1="${CV.T}" y2="${CV.H - CV.B}" class="cnow"/><text x="${cvX(t) + 3}" y="${CV.T + 9}" class="cl now">${t.toFixed(0)}°</text>` : ""}
+    ${pts.map((p, i) => `<circle cx="${cvX(p.tempC)}" cy="${cvY(p.percent)}" r="5.5" class="cpt" data-i="${i}"><title>${p.tempC.toFixed(0)} °C → ${Math.round(p.percent)}%</title></circle>`).join("")}
+  </svg>
+  <div class="note curve-help">Drag points. Double-click to add a point; right-click a point to remove it. Safety still forces 100% when it's too hot.</div>`;
+  const svg = box.querySelector("svg");
+  const toLocal = (ev) => { const r = svg.getBoundingClientRect(); return { x: (ev.clientX - r.left) / r.width * CV.W, y: (ev.clientY - r.top) / r.height * CV.H }; };
+  const save = () => { const cur = state.channels.find(x => x.id === c.id) || c; patch({ id: c.id, mode: "Auto", curve: card.curvePts }); cur.curve = card.curvePts; };
+  svg.querySelectorAll(".cpt").forEach(dot => {
+    dot.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault(); dot.setPointerCapture(ev.pointerId);
+      const i = +dot.dataset.i; card.curveDrag = true;
+      const move = (e) => {
+        const q = toLocal(e);
+        const lo = i > 0 ? card.curvePts[i - 1].tempC + 1 : CV.tMin, hi = i < card.curvePts.length - 1 ? card.curvePts[i + 1].tempC - 1 : CV.tMax;
+        card.curvePts[i] = { tempC: Math.round(Math.min(hi, Math.max(lo, cvT(q.x)))), percent: Math.round(Math.min(100, Math.max(0, cvP(q.y)))) };
+        const keep = card.curveDrag; drawCurve(card, c, card.curvePts); card.curveDrag = keep;
+        box.querySelector(`.cpt[data-i="${i}"]`)?.classList.add("drag");
+      };
+      const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); card.curveDrag = false; save(); };
+      addEventListener("pointermove", move); addEventListener("pointerup", up);
+    });
+    dot.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      if (card.curvePts.length <= 2) return;
+      card.curvePts.splice(+dot.dataset.i, 1); drawCurve(card, c, card.curvePts); save();
+    });
+  });
+  svg.addEventListener("dblclick", (ev) => {
+    if (ev.target.classList.contains("cpt") || card.curvePts.length >= 12) return;
+    const q = toLocal(ev);
+    const tc = Math.round(Math.min(CV.tMax, Math.max(CV.tMin, cvT(q.x))));
+    if (card.curvePts.some(p => Math.abs(p.tempC - tc) < 2)) return;
+    card.curvePts.push({ tempC: tc, percent: Math.round(Math.min(100, Math.max(0, cvP(q.y)))) });
+    card.curvePts.sort((a, b) => a.tempC - b.tempC);
+    drawCurve(card, c, card.curvePts); save();
+  });
+}
+
+// ---------- linked fans ----------
+let linkIds = [];
+function openLink(id) {
+  const c = state.channels.find(x => x.id === id);
+  const eligible = state.channels.filter(x => x.controllable && !x.isPump);
+  const group = c.group;
+  $("#linkName").value = group || "";
+  $("#linkErr").textContent = "";
+  $("#linkUnlink").hidden = !group;
+  $("#linkSave").textContent = group ? "Save" : "Link";
+  $("#linkList").innerHTML = eligible.map(x => `<label class="check"><input type="checkbox" value="${esc(x.id)}" ${x.id === id || (group && x.group === group) ? "checked" : ""} ${x.id === id ? "disabled" : ""}>
+    ${esc(x.name)} <span class="note">${x.group && x.group !== group ? "(in “" + esc(x.group) + "”)" : x.rpm ? x.rpm + " RPM" : ""}</span></label>`).join("");
+  linkIds = [id];
+  $("#linkDlg").dataset.id = id;
+  $("#linkDlg").showModal();
+}
+$("#linkSave").onclick = async () => {
+  const id = $("#linkDlg").dataset.id;
+  const ids = [id, ...[...$("#linkList").querySelectorAll("input:checked:not(:disabled)")].map(i => i.value)];
+  const name = $("#linkName").value.trim() || "Linked fans";
+  const c = state.channels.find(x => x.id === id);
+  // unlink members that were un-ticked
+  const dropped = c.group ? state.channels.filter(x => x.group === c.group && !ids.includes(x.id)).map(x => x.id) : [];
+  try {
+    if (dropped.length) await send("POST", "/api/group", { name: "", ids: dropped });
+    if (ids.length < 2) { await send("POST", "/api/group", { name: "", ids }); $("#linkDlg").close(); return; }
+    await send("POST", "/api/group", { name, ids });
+    $("#linkDlg").close();
+  } catch (e) { $("#linkErr").textContent = e.message; }
+};
+$("#linkUnlink").onclick = async () => {
+  const c = state.channels.find(x => x.id === $("#linkDlg").dataset.id);
+  await send("POST", "/api/group", { name: "", ids: state.channels.filter(x => x.group === c.group).map(x => x.id) }).catch(console.error);
+  $("#linkDlg").close();
+};
+/** Linked fans show as one card: the first in your order leads, the others are listed on it. */
+function applyGroups(s) {
+  const groups = new Map();
+  for (const c of s.channels) if (c.group) { if (!groups.has(c.group)) groups.set(c.group, []); groups.get(c.group).push(c); }
+  const followers = new Set();
+  for (const c of s.channels) {
+    const box = cards.get(c.id) && $(".groupBox", cards.get(c.id).el);
+    if (box) box.hidden = true;
+  }
+  for (const [name, members] of groups) {
+    const lead = members.find(m => !m.hidden) || members[0];
+    members.filter(m => m !== lead).forEach(m => followers.add(m.id));
+    const box = $(".groupBox", cards.get(lead.id).el);
+    box.hidden = false;
+    box.innerHTML = `<div class="gb-head">🔗 <b>${esc(name)}</b> · ${members.length} fans</div>` +
+      members.filter(m => m !== lead).map(m => `<div class="gb-row"><span>${esc(m.name)}</span><span class="note">${m.rpm ?? "–"} RPM · ${m.duty != null ? Math.round(m.duty) : "–"}%</span></div>`).join("");
+  }
+  return followers;
 }
 
 // ---------- drag to reorder fan cards ----------
@@ -311,9 +445,11 @@ function createCard(c) {
     <div class="fan-top"><span class="grip" title="Drag to move this card">⠿</span><div class="fan-name" title="Click to rename"></div><button class="renameBtn" title="Rename">✎</button>${c.isPump ? '<span class="tag">pump</span>' : c.isGpu ? '<span class="tag">GPU</span>' : ""}</div>
     <div class="fan-nums"><div><b class="rpm"></b><span>RPM</span></div><div><b class="duty"></b><span>%</span></div></div>
     <div class="learnBadge"></div>
-    <div class="seg mode"><button data-mode="Auto">Auto</button><button data-mode="Manual">Manual</button><button data-mode="System">System</button></div>
+    <div class="groupBox" hidden></div>
+    <div class="seg mode"><button data-mode="Auto">Auto</button><button data-mode="Curve" title="Your own temperature → speed curve">Curve</button><button data-mode="Manual">Manual</button><button data-mode="System">System</button></div>
     <div class="row manualRow"><label>Speed</label><input type="range" class="manual" min="0" max="100" step="1"><span class="manualVal"></span></div>
     <div class="row autoRow"><label>Follows</label><div class="follow"><button class="followBtn"></button><div class="followMenu" hidden></div></div></div>
+    <div class="curveBox" hidden></div>
     <div class="note sysNote"></div>
     <div class="row"><label>Minimum</label><input type="number" class="min" min="0" max="100" step="1" style="width:70px"><span class="note">%</span></div>
     <div class="calStatus"></div>
@@ -325,6 +461,7 @@ function createCard(c) {
       <button class="ghost small idBtn" title="Spin this fan up, down and up again so you can see which one it is">Identify</button>
       <button class="ghost small calBtn">Calibrate</button>
       <button class="ghost small hideBtn">Hide</button>
+      <button class="ghost small linkBtn" title="Link this fan with others so they move together">Link…</button>
     </div>
     <div class="badge"></div>`;
   $("#fans").appendChild(el);
@@ -334,7 +471,13 @@ function createCard(c) {
   cards.set(c.id, card);
 
   el.querySelectorAll(".seg.mode button").forEach(b =>
-    b.onclick = () => patch({ id: c.id, mode: b.dataset.mode }));
+    b.onclick = () => {
+      const cur = state.channels.find(x => x.id === c.id) || c;
+      if (b.dataset.mode === "Curve") patch({ id: c.id, mode: "Auto", curve: cur.curve?.length >= 2 ? cur.curve : defaultCurve(cur) });
+      else if (b.dataset.mode === "Auto") patch({ id: c.id, mode: "Auto", clearCurve: true });
+      else patch({ id: c.id, mode: b.dataset.mode });
+    });
+  $(".linkBtn", el).onclick = () => openLink(c.id);
 
   const slider = $(".manual", el);
   slider.oninput = () => $(".manualVal", el).textContent = slider.value + "%";
@@ -520,6 +663,7 @@ $("#openSettings").onclick = async () => {
   }
   schedules = JSON.parse(JSON.stringify(pick(cfg, "schedules") || [])).map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k[0].toLowerCase() + k.slice(1), v])));
   renderSchedules();
+  $("#notifyOpts").classList.toggle("off", !pick(cfg, "notifyEnabled"));
   let page = "general"; try { page = localStorage.getItem("ff.setPage") || "general"; } catch { }
   showSetPage(form.querySelector(`.set-page[data-set="${page}"]`) ? page : "general");
   dlg.showModal();
@@ -640,6 +784,7 @@ form.addEventListener("change", async (e) => {
   }
   if (el.id === "autoStart") return setAutoStart(el.checked);
   if (el.name === "schedulesEnabled") $("#schedArea").classList.toggle("off", !el.checked);
+  if (el.name === "notifyEnabled") $("#notifyOpts").classList.toggle("off", !el.checked);
   if (!el.name) return;   // sensor names / file inputs save themselves
   const v = el.type === "checkbox" ? el.checked : el.tagName === "SELECT" ? el.value : +el.value;
   if (el.type === "number" && el.value === "") return;
@@ -706,6 +851,14 @@ function updateKrakenTab(s) {
   tab.title = kraken ? "" : "No NZXT Kraken is connected (or Kraken support is off in Settings)";
   if (!kraken && currentTab === "kraken") showTab("fans");
 }
+
+// ---------- quick profiles ----------
+$("#profileSeg").onclick = async (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  for (const x of $("#profileSeg").children) x.classList.toggle("on", x === b);
+  await send("POST", "/api/settings/patch", { profile: b.dataset.p }).catch(console.error);
+  window.chrome?.webview?.postMessage({ type: "settingsChanged" });
+};
 
 // ---------- Fan health (optional) ----------
 function updateHealthTab(s) {

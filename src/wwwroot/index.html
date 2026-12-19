@@ -21,6 +21,9 @@
     </div>
     <div class="spacer"></div>
     <div id="schedulePill" class="pill sched-pill" hidden title="A schedule is active (Settings → Schedules)"></div>
+    <div class="seg profile-seg" id="profileSeg" title="Quick profile: Balanced is your normal setting (schedules apply); Quiet and Cool hold until you switch back">
+      <button data-p="Quiet">Quiet</button><button data-p="Balanced">Balanced</button><button data-p="Cool">Cool</button>
+    </div>
     <button class="ghost" id="openSettings" title="Settings">⚙ Settings</button>
   </header>
 
@@ -181,6 +184,7 @@
           <button type="button" data-set="cooling">Cooling</button>
           <button type="button" data-set="schedules">Schedules</button>
           <button type="button" data-set="health">Fan health</button>
+          <button type="button" data-set="notify">Notifications</button>
           <button type="button" data-set="appearance">Appearance</button>
           <button type="button" data-set="sensors">Sensor names</button>
           <button type="button" data-set="hardware">Hardware</button>
@@ -193,6 +197,12 @@
         <legend>Windows</legend>
         <label class="check"><input type="checkbox" id="autoStart"> Start with Windows (keeps controlling fans with this window closed)</label>
         <label class="check"><input type="checkbox" name="minimizeToTray"> Closing the window keeps Freedom Fan in the tray</label>
+      </fieldset>
+      <fieldset>
+        <legend>Profiles</legend>
+        <label class="check"><input type="checkbox" name="profileHotkeys"> Keyboard shortcuts: Ctrl+Alt+1 Quiet, Ctrl+Alt+2 Balanced, Ctrl+Alt+3 Cool</label>
+        <p class="note">Profiles can also be switched at the top of the window and from the tray icon's menu. Quiet and Cool stay
+          on until you pick Balanced again; Balanced is your normal setting, and lets schedules take over.</p>
       </fieldset>
       <fieldset>
         <legend>Tray icon</legend>
@@ -251,6 +261,20 @@
         <p class="note">Records each fan's speed at steady settings, how long it runs, and any unexpected stops, then warns when a fan
           gets slower over the weeks (usually dust). It uses almost no CPU, and the history stays on this PC.</p>
         <div class="btn-row"><button type="button" class="ghost small" id="healthClear">Clear health history</button></div>
+      </fieldset>
+      </section>
+
+      <section class="set-page" data-set="notify" hidden>
+      <fieldset>
+        <legend>Notifications</legend>
+        <label class="check"><input type="checkbox" name="notifyEnabled"> Show Windows notifications</label>
+        <div class="sub-opts" id="notifyOpts">
+          <label class="check"><input type="checkbox" name="notifyTemps"> A temperature stays above its Max for 30 seconds</label>
+          <label class="check"><input type="checkbox" name="notifyFanStops"> A fan or the pump stops unexpectedly</label>
+          <label class="check"><input type="checkbox" name="notifyHealth"> A fan's health turns to "Needs attention" (needs Fan health on)</label>
+        </div>
+        <p class="note">Notifications come from the tray icon, so they need Freedom Fan's tray icon running. Each one is shown at most
+          once every so often, so a warm afternoon won't flood you.</p>
       </fieldset>
       </section>
 
@@ -319,6 +343,23 @@
       </section>
 
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="linkDlg" class="link-dlg">
+    <form method="dialog" id="linkForm">
+      <h2>Link fans</h2>
+      <p class="note">Linked fans move together: changing the mode, speed, curve or what they follow on one changes them all.
+        Each fan keeps its own name and its own safe minimum. They show as one card.</p>
+      <label class="row"><span>Group name</span><input type="text" id="linkName" maxlength="30" placeholder="e.g. Front intakes"></label>
+      <div id="linkList" class="link-list"></div>
+      <p class="note" id="linkErr"></p>
+      <div class="actions">
+        <button type="button" class="ghost" id="linkUnlink" hidden>Unlink all</button>
+        <div class="spacer"></div>
+        <button value="cancel" class="ghost">Cancel</button>
+        <button type="button" id="linkSave">Link</button>
       </div>
     </form>
   </dialog>

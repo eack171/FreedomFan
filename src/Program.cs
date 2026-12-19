@@ -208,6 +208,9 @@ api.MapGet("/screen/preview.png", (ScreenController sc) =>
 // In-app updates.
 api.MapGet("/update", (Updater u) => Results.Ok(u.Info()));
 
+// Linked fans.
+api.MapPost("/group", (FanManager m, GroupRequest g) => m.SetGroup(g.Name, g.Ids ?? new()) is string err ? Results.BadRequest(err) : Results.NoContent());
+
 // Fan health (optional).
 api.MapGet("/health", (FanManager m) =>
 {
@@ -363,3 +366,5 @@ static IResult Fail(string where, object problem)
 record AutoStartRequest(bool Enabled);
 record SensorRename(string Id, string? Name);
 record TrayChoice(string? SensorId);
+
+sealed record GroupRequest(string? Name, List<string>? Ids);

@@ -37,6 +37,8 @@ public sealed class ChannelConfig
     public bool Hidden { get; set; }
     /// <summary>Optional custom Auto curve. When null, Auto uses the idle/max setpoints.</summary>
     public List<CurvePoint>? Curve { get; set; }
+    /// <summary>Linked fans share a group name: changing one changes them all (each keeps its own minimum).</summary>
+    public string? Group { get; set; }
     /// <summary>Result of the last Calibrate run, if any.</summary>
     public CalibrationResult? Calibration { get; set; }
 }
@@ -211,6 +213,15 @@ public sealed class AppConfig
     public List<ScheduleRule> Schedules { get; set; } = new();
     /// <summary>Optional: track each fan's speed over weeks to spot dust or a wearing fan.</summary>
     public bool HealthEnabled { get; set; }
+    /// <summary>Quick profile picked by hand: "Quiet", "Balanced" (normal: schedules decide) or "Cool".</summary>
+    public string Profile { get; set; } = "Balanced";
+    /// <summary>Optional: Ctrl+Alt+1 / 2 / 3 switch to Quiet / Balanced / Cool from anywhere.</summary>
+    public bool ProfileHotkeys { get; set; }
+    /// <summary>Optional Windows notifications (shown by the tray icon).</summary>
+    public bool NotifyEnabled { get; set; }
+    public bool NotifyTemps { get; set; } = true;
+    public bool NotifyFanStops { get; set; } = true;
+    public bool NotifyHealth { get; set; } = true;
 
     /// <summary>Kraken models we haven't verified are read-only unless this is turned on.</summary>
     public bool AllowUnknownKraken { get; set; } = false;

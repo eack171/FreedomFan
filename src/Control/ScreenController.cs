@@ -167,6 +167,12 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
 
         while (!ct.IsCancellationRequested)
         {
+            // after sleep the Kraken was re-opened: start the screen connection over too
+            if (fans.ResumeCount != _seenResume)
+            {
+                _seenResume = fans.ResumeCount;
+                _bulk?.Dispose(); _bulk = null; _sentOnce = false; appliedGen = -1; _appliedBrightness = -1;
+            }
             var k = fans.Kraken;
             if (k == null || !k.ScreenSupported)
             {
@@ -283,6 +289,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
 
     string? _lastOverlay, _lastLoggedError;
     int _appliedBrightness = -1;
+    long _seenResume;
     DateTime _lastStaticSent = DateTime.MinValue;
 
     static async Task Delay(int ms, CancellationToken ct)

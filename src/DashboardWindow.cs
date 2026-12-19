@@ -71,6 +71,10 @@ public static class DashboardWindow
         bool _goldTheme;
         readonly Dictionary<string, (float Idle, float Max)> _setpoints = new();
         DateTime _cfgAt = DateTime.MinValue, _updAt = DateTime.MinValue;
+        string _profile = "Balanced";
+        bool _hotkeysWanted;
+        long _lastNotice = -1;
+        HotkeyWindow? _hotkeys;
         string? _updateTag, _notifiedTag;
 
         public Shell(string url, bool startHidden, bool ownsEngine)
@@ -113,6 +117,15 @@ public static class DashboardWindow
             if (_updateTag != null)
                 m.Items.Add(new ToolStripMenuItem($"Update available: {_updateTag} (open to install)", null, (_, _) => ShowWindow()));
 
+            var prof = new ToolStripMenuItem("Profile");
+            foreach (var (p, label) in new[] { ("Quiet", "Quiet"), ("Balanced", "Balanced (normal)"), ("Cool", "Cool") })
+            {
+                var name = p;
+                prof.DropDownItems.Add(new ToolStripMenuItem(label + (_hotkeysWanted ? $"\tCtrl+Alt+{(name == "Quiet" ? 1 : name == "Balanced" ? 2 : 3)}" : ""),
+                    null, async (_, _) => await SetProfile(name)) { Checked = _profile == name });
+            }
+            m.Items.Add(prof);
+
             var pick = new ToolStripMenuItem("Tray shows");
             var current = CurrentTraySensor();
             foreach (var s in _sensors.OrderBy(s => s.Kind == "Other").ThenBy(s => s.Name))
@@ -129,6 +142,51 @@ public static class DashboardWindow
             m.Items.Add(new ToolStripMenuItem(
                 _ownsEngine ? "Exit (fans go back to BIOS / Kraken control)" : "Close tray icon (fans stay controlled)",
                 null, (_, _) => ExitAll()));
+        }
+
+        async Task SetProfile(string name)
+        {
+            try
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, _url + "/api/settings/patch")
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new { profile = name }), System.Text.Encoding.UTF8, "application/json")
+                };
+                (await Http.SendAsync(req)).EnsureSuccessStatusCode();
+                _profile = name;
+                _cfgAt = DateTime.MinValue;
+                _tray.ShowBalloonTip(2500, $"Profile: {name}",
+                    name == "Quiet" ? "Fans run quieter; temperatures can sit a little higher."
+                    : name == "Cool" ? "Fans keep everything as cool as they can."
+                    : "Back to your normal setting (schedules apply again).", ToolTipIcon.None);
+            }
+            catch (Exception ex) { _tray.ShowBalloonTip(3000, "Couldn't change the profile", ex.Message, ToolTipIcon.Warning); }
+        }
+
+        void ApplyHotkeys()
+        {
+            if (_hotkeysWanted && _hotkeys == null)
+            {
+                _hotkeys = new HotkeyWindow(id => _ = SetProfile(id switch { 1 => "Quiet", 3 => "Cool", _ => "Balanced" }));
+                var failed = new[] { 1, 2, 3 }.Where(i => !_hotkeys.Register(i, 0x31 + i - 1)).ToList();
+                if (failed.Count > 0)
+                    _tray.ShowBalloonTip(4000, "Some profile hotkeys are taken",
+                        "Another program already uses " + string.Join(", ", failed.Select(i => $"Ctrl+Alt+{i}")) + ".", ToolTipIcon.Warning);
+            }
+            else if (!_hotkeysWanted && _hotkeys != null) { _hotkeys.Dispose(); _hotkeys = null; }
+        }
+
+        /// <summary>Shows new notifications from the engine (only made when notifications are on in Settings).</summary>
+        void ShowNotices(JsonElement state)
+        {
+            if (!Has(state, "notices", out var n) || n.ValueKind != JsonValueKind.Array) return;
+            var list = n.EnumerateArray().Select(e => (Id: Has(e, "id", out var i) ? i.GetInt64() : 0, Title: Str(e, "title") ?? "", Text: Str(e, "text") ?? "")).ToList();
+            if (_lastNotice < 0) { _lastNotice = list.Count > 0 ? list.Max(x => x.Id) : 0; return; }   // don't replay old ones at start
+            var fresh = list.Where(x => x.Id > _lastNotice).ToList();
+            if (fresh.Count == 0) return;
+            _lastNotice = fresh.Max(x => x.Id);
+            var show = fresh[^1];
+            _tray.ShowBalloonTip(8000, show.Title, fresh.Count > 1 ? show.Text + $" (+{fresh.Count - 1} more: open Freedom Fan)" : show.Text, ToolTipIcon.Warning);
         }
 
         async Task ChooseSensor(string id)
@@ -167,6 +225,9 @@ public static class DashboardWindow
                     _minimizeToTray = !Has(r, "minimizeToTray", out var mt) || mt.ValueKind != JsonValueKind.False;
                     _trayStyle = Str(r, "trayStyle") ?? "Flag";
                     _goldTheme = Has(r, "theme", out var th) && Str(th, "preset") == "gold";
+                    _profile = Str(r, "profile") ?? "Balanced";
+                    _hotkeysWanted = Has(r, "profileHotkeys", out var hk) && hk.ValueKind == JsonValueKind.True;
+                    ApplyHotkeys();
                     _setpoints.Clear();
                     foreach (var k in new[] { "Cpu", "Gpu", "Liquid", "Other" })
                         if (Has(r, k, out var sp)) _setpoints[k] = (Num(sp, "idleC"), Num(sp, "maxC"));
@@ -195,6 +256,7 @@ public static class DashboardWindow
                 }
 
                 using var doc = JsonDocument.Parse(await Http.GetStringAsync(_url + "/api/state"));
+                ShowNotices(doc.RootElement);
                 _sensors = doc.RootElement.GetProperty("sensors").EnumerateArray()
                     .Select(e => (e.GetProperty("id").GetString()!, e.GetProperty("name").GetString()!,
                                   e.GetProperty("kind").GetString()!,
@@ -620,6 +682,7 @@ public static class DashboardWindow
         {
             if (disposing)
             {
+                _hotkeys?.Dispose();
                 _tray.Dispose();
                 _timer.Dispose();
                 if (_lastHicon != IntPtr.Zero) DestroyIcon(_lastHicon);
@@ -652,4 +715,37 @@ public static class TrayTask
     }
 
     public static void Remove() { try { Set(false); } catch { } }
+}
+
+/// <summary>A hidden window that receives global hotkeys (Ctrl+Alt+key).</summary>
+sealed class HotkeyWindow : NativeWindow, IDisposable
+{
+    [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    const int WM_HOTKEY = 0x0312;
+    const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_NOREPEAT = 0x4000;
+    readonly Action<int> _pressed;
+    readonly List<int> _ids = new();
+
+    public HotkeyWindow(Action<int> pressed) { _pressed = pressed; CreateHandle(new CreateParams()); }
+
+    public bool Register(int id, int vk)
+    {
+        if (!RegisterHotKey(Handle, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)vk)) return false;
+        _ids.Add(id);
+        return true;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_HOTKEY) _pressed((int)m.WParam);
+        base.WndProc(ref m);
+    }
+
+    public void Dispose()
+    {
+        foreach (var id in _ids) UnregisterHotKey(Handle, id);
+        _ids.Clear();
+        DestroyHandle();
+    }
 }

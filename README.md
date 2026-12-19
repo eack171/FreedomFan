@@ -133,14 +133,40 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   - **Kraken**: the Kraken screen controls. The tab is greyed out when no Kraken is connected or
     Kraken support is switched off.
   - **Health** (only when fan health tracking is on): see below.
-- **Settings** has a menu down the side, one page at a time: General (Windows and tray icon), Cooling
-  (setpoints, Auto mode, and an *Advanced* section for smoothness), Schedules, Fan health, Appearance,
+- **Settings** has a menu down the side, one page at a time: General (Windows, profiles and tray icon), Cooling
+  (setpoints, Auto mode, and an *Advanced* section for smoothness), Schedules, Fan health, Notifications, Appearance,
   Sensor names, Hardware (Kraken and GPU options, the Devices list) and Updates & backup.
   Settings save the moment you change them ("Saved ✓").
 - **Copy diagnostics** (Settings → Hardware) gathers everything needed to troubleshoot, including recent errors.
 
+### Profiles
+- **Quiet / Balanced / Cool** at the top of the window, in the tray icon's menu, and optionally with
+  **Ctrl+Alt+1 / 2 / 3** (Settings → General). Quiet and Cool stay on until you switch back; Balanced is
+  your normal Quiet ↔ Cool setting and lets schedules take over.
+
+### Custom fan curves
+- A fourth mode on each card, **Curve**: draw your own temperature → speed curve. Drag points,
+  double-click to add one, right-click a point to remove it. The graph shows the current temperature
+  and shades the area below the fan's safe minimum. Safety still forces 100% when something gets too hot.
+  *Auto* goes back to the normal (setpoint and learning) behaviour.
+
+### Linked fans
+- **Link…** on a fan card joins it with others (for example all front intakes). Linked fans show as one
+  card and move together: mode, speed, curve and what they follow are shared. Each keeps its own name and
+  safe minimum. The pump can't be linked.
+
+### Notifications (optional, Settings → Notifications)
+- Off until you turn on **Show Windows notifications**. Then you can choose: a temperature staying above
+  its Max for 30 seconds, a fan or the pump stopping, and a fan's health turning to "Needs attention".
+  They come from the tray icon, and repeats are held back so you aren't flooded.
+
+### Waking from sleep
+- After the PC sleeps or hibernates, Freedom Fan re-connects to the fan chip and the Kraken (screen
+  included) and takes control again, since both can come back reset.
+
 ### Schedules (optional, Settings → Schedules)
-- Off until you turn on **Use schedules**. Add as many as you like, each with a name, days, and a start
+- Off until you turn on **Use schedules**. A Quiet or Cool profile picked by hand takes priority over a
+  schedule's cooling choice (its fan limit and screen dimming still apply). Add as many as you like, each with a name, days, and a start
   and end time (an end earlier than the start runs past midnight, e.g. 23:00–07:00).
 - While a schedule is active, Auto runs **Quiet**, **Balanced** (your normal setting), **Cool**, or a
   **Custom** Quiet ↔ Cool balance. Optionally it can also **limit case fans** to a top speed (the pump is

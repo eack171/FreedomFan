@@ -9,14 +9,15 @@ public sealed record ChannelDto(
     string Id, string Name, string Mode, bool Controllable, bool IsPump, bool IsGpu, bool Hidden,
     float? Duty, int? Rpm, float ManualPercent, List<string> SourceSensorIds, string? EffectiveSource, List<string> EffectiveSources,
     float MinPercent, string? Override, CalibrationResult? Calibration, string? CalibrationStatus,
-    int LearnProgress, double? LearnEffectPer10, bool LearnActive, string? SameAs, string? FanType);
+    int LearnProgress, double? LearnEffectPer10, bool LearnActive, string? SameAs, string? FanType,
+    string? Group, List<CurvePoint>? Curve);
 public sealed record UsualDto(string SensorId, string Name, double?[] ByLevel);
 public sealed record DeviceDto(string Name, string? Info, string? Error);
 public sealed record StateDto(
     long Time, List<SensorDto> Sensors, List<ChannelDto> Channels,
     List<string> Alerts, List<DeviceDto> Devices, bool SafetyActive, bool Calibrating,
     float? CpuLoad, string LoadLevel, List<UsualDto> Usual, bool LearningEnabled,
-    string? ActiveSchedule, bool HealthEnabled);
+    string? ActiveSchedule, bool HealthEnabled, string Profile, List<NoticeDto> Notices, long ResumeCount);
 
 public sealed class ChannelPatch
 {
@@ -30,7 +31,11 @@ public sealed class ChannelPatch
     public bool? Hidden { get; set; }
     public float? MinPercent { get; set; }
     public List<CurvePoint>? Curve { get; set; }
+    /// <summary>Back to the normal Auto (setpoint/learning) curve.</summary>
+    public bool ClearCurve { get; set; }
 }
+
+public sealed record NoticeDto(long Id, string Title, string Text);
 
 /// <summary>
 /// The control loop. Each tick: read every sensor, decide each fan's duty, apply the safety layer, write.
@@ -181,6 +186,22 @@ public sealed class FanManager : BackgroundService
 
     public FanManager(AppConfig cfg, HealthTracker health, ILogger<FanManager> log) { _cfg = cfg; _health = health; _log = log; }
     readonly HealthTracker _health;
+    readonly Queue<NoticeDto> _notices = new();
+    long _noticeId = DateTime.UtcNow.Ticks / 10_000_000, _resumeCount;
+    readonly Dictionary<string, DateTime> _hotSince = new(), _lastNotified = new();
+    readonly Dictionary<string, string> _healthLevel = new();
+    DateTime _lastHealthCheck = DateTime.MinValue;
+    /// <summary>Goes up each time the PC wakes from sleep (the Kraken screen re-connects when it changes).</summary>
+    public long ResumeCount => Interlocked.Read(ref _resumeCount);
+
+    void Notify(string key, string title, string text, TimeSpan quiet)
+    {
+        if (!_cfg.NotifyEnabled) return;
+        if (_lastNotified.TryGetValue(key, out var last) && DateTime.UtcNow - last < quiet) return;
+        _lastNotified[key] = DateTime.UtcNow;
+        _notices.Enqueue(new NoticeDto(++_noticeId, title, text));
+        while (_notices.Count > 10) _notices.Dequeue();
+    }
     ScheduleRule? _activeSchedule;
     /// <summary>The schedule in effect right now (null = none, or schedules are off).</summary>
     public ScheduleRule? ActiveSchedule { get { lock (_lock) return _activeSchedule; } }
@@ -251,6 +272,12 @@ public sealed class FanManager : BackgroundService
                     case "learningenabled": _cfg.LearningEnabled = v.GetBoolean(); break;
                     case "autobalance": _cfg.AutoBalance = Math.Clamp(v.GetInt32(), 0, 100); break;
                     case "schedulesenabled": _cfg.SchedulesEnabled = v.GetBoolean(); break;
+                    case "profile": _cfg.Profile = v.GetString() is "Quiet" or "Cool" ? v.GetString()! : "Balanced"; break;
+                    case "profilehotkeys": _cfg.ProfileHotkeys = v.GetBoolean(); break;
+                    case "notifyenabled": _cfg.NotifyEnabled = v.GetBoolean(); break;
+                    case "notifytemps": _cfg.NotifyTemps = v.GetBoolean(); break;
+                    case "notifyfanstops": _cfg.NotifyFanStops = v.GetBoolean(); break;
+                    case "notifyhealth": _cfg.NotifyHealth = v.GetBoolean(); break;
                     case "schedules": _cfg.Schedules = Schedules.Parse(v); break;
                     case "healthenabled":
                         _cfg.HealthEnabled = v.GetBoolean();
@@ -431,6 +458,10 @@ public sealed class FanManager : BackgroundService
             _cfg.SchedulesEnabled = incoming.SchedulesEnabled;
             if (incoming.Schedules != null) _cfg.Schedules = Schedules.Parse(JsonSerializer.SerializeToElement(incoming.Schedules));
             _cfg.HealthEnabled = incoming.HealthEnabled;
+            _cfg.Profile = incoming.Profile is "Quiet" or "Cool" ? incoming.Profile : "Balanced";
+            _cfg.ProfileHotkeys = incoming.ProfileHotkeys;
+            _cfg.NotifyEnabled = incoming.NotifyEnabled; _cfg.NotifyTemps = incoming.NotifyTemps;
+            _cfg.NotifyFanStops = incoming.NotifyFanStops; _cfg.NotifyHealth = incoming.NotifyHealth;
             if (incoming.FanOrder is { Count: > 0 }) _cfg.FanOrder = incoming.FanOrder.Take(100).ToList();
             foreach (var (id, n) in incoming.SensorNames ?? new())
                 _cfg.SensorNames[id] = n;          // fans not present on this PC are kept but simply unused
@@ -503,23 +534,68 @@ public sealed class FanManager : BackgroundService
         {
             if (!_cfg.Channels.TryGetValue(p.Id, out var c)) return false;
             if (p.Name != null) c.Name = string.IsNullOrWhiteSpace(p.Name) ? null : p.Name.Trim()[..Math.Min(p.Name.Trim().Length, 40)];
-            if (p.Mode is FanMode m) c.Mode = m;
-            if (p.ManualPercent is float mp) c.ManualPercent = Math.Clamp(mp, 0, 100);
-            if (p.ClearSource) { c.SourceSensorId = null; c.SourceSensorIds = null; }
-            else if (p.SourceSensorIds != null)
-            {
-                var list = p.SourceSensorIds.Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
-                c.SourceSensorIds = list.Count > 0 ? list : null;
-                c.SourceSensorId = null;
-            }
-            else if (p.SourceSensorId != null) { c.SourceSensorId = p.SourceSensorId; c.SourceSensorIds = null; }
             if (p.MinPercent is float mn) c.MinPercent = Math.Clamp(mn, 0, 100);
             if (p.Hidden is bool h) c.Hidden = h;
-            if (p.Curve is { Count: >= 2 }) c.Curve = p.Curve.OrderBy(x => x.TempC)
-                .Select(x => new CurvePoint { TempC = x.TempC, Percent = Math.Clamp(x.Percent, 0, 100) }).ToList();
-            if (_rt.TryGetValue(p.Id, out var rt)) rt.AutoTarget = -1;
+            // How the fan is driven is shared across linked fans; name, minimum and hidden stay per fan.
+            var targets = c.Group == null ? new List<(string Id, ChannelConfig Cfg)> { (p.Id, c) }
+                : _cfg.Channels.Where(kv => kv.Value.Group == c.Group).Select(kv => (kv.Key, kv.Value)).ToList();
+            foreach (var (tid, t) in targets)
+            {
+                if (p.Mode is FanMode m) t.Mode = m;
+                if (p.ManualPercent is float mp) t.ManualPercent = Math.Clamp(mp, 0, 100);
+                if (p.ClearSource) { t.SourceSensorId = null; t.SourceSensorIds = null; }
+                else if (p.SourceSensorIds != null)
+                {
+                    var list = p.SourceSensorIds.Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+                    t.SourceSensorIds = list.Count > 0 ? list : null;
+                    t.SourceSensorId = null;
+                }
+                else if (p.SourceSensorId != null) { t.SourceSensorId = p.SourceSensorId; t.SourceSensorIds = null; }
+                if (p.ClearCurve) t.Curve = null;
+                else if (p.Curve is { Count: >= 2 }) t.Curve = CleanCurve(p.Curve);
+                if (_rt.TryGetValue(tid, out var rt)) rt.AutoTarget = -1;
+            }
             ConfigStore.Save(_cfg);
             return true;
+        }
+    }
+
+    static List<CurvePoint> CleanCurve(List<CurvePoint> pts) => pts.Take(12)
+        .Select(x => new CurvePoint { TempC = Math.Clamp(MathF.Round(x.TempC, 1), 0, 110), Percent = Math.Clamp(MathF.Round(x.Percent), 0, 100) })
+        .OrderBy(x => x.TempC).ToList();
+
+    /// <summary>Links fans into a group (copying the first fan's settings to the others), or unlinks them (empty name).</summary>
+    public string? SetGroup(string? name, List<string> ids)
+    {
+        lock (_lock)
+        {
+            var chans = ids.Distinct().Where(_cfg.Channels.ContainsKey).ToList();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                foreach (var id in chans) _cfg.Channels[id].Group = null;
+                ConfigStore.Save(_cfg);
+                return null;
+            }
+            if (chans.Count < 2) return "Pick at least two fans to link.";
+            var all = AllChannels().ToDictionary(x => x.Id);
+            if (chans.Any(id => all.TryGetValue(id, out var ch) && (ch.IsPump || !ch.Controllable)))
+                return "The pump and fans Freedom Fan can't control can't be linked.";
+            name = new string(name.Trim().Where(ch => !char.IsControl(ch)).Take(30).ToArray());
+            // dissolve groups that would be left with one fan
+            var lead = _cfg.Channels[chans[0]];
+            foreach (var id in chans)
+            {
+                var t = _cfg.Channels[id];
+                t.Group = name;
+                if (id == chans[0]) continue;
+                t.Mode = lead.Mode; t.ManualPercent = lead.ManualPercent;
+                t.SourceSensorId = lead.SourceSensorId; t.SourceSensorIds = lead.SourceSensorIds?.ToList();
+                t.Curve = lead.Curve?.Select(x => new CurvePoint { TempC = x.TempC, Percent = x.Percent }).ToList();
+            }
+            foreach (var g in _cfg.Channels.Values.Where(x => x.Group != null).GroupBy(x => x.Group).Where(g => g.Count() < 2).ToList())
+                foreach (var x in g) x.Group = null;
+            ConfigStore.Save(_cfg);
+            return null;
         }
     }
 
@@ -541,8 +617,14 @@ public sealed class FanManager : BackgroundService
 
         try
         {
+            var lastTick = DateTime.UtcNow;
             while (!ct.IsCancellationRequested)
             {
+                // Waking from sleep: the fan chip and the Kraken can come back reset, so take control again.
+                var gap = DateTime.UtcNow - lastTick;
+                if (gap > TimeSpan.FromMilliseconds(Math.Max(20_000, _cfg.PollMs * 10)))
+                    try { lock (_lock) Resume(gap); } catch (Exception ex) { _log.LogError(ex, "Re-connecting after sleep failed"); }
+                lastTick = DateTime.UtcNow;
                 try { lock (_lock) Tick(); }
                 catch (Exception ex) { _log.LogError(ex, "Tick failed"); }
                 try { await Task.Delay(_cfg.PollMs, ct); } catch (OperationCanceledException) { }
@@ -558,6 +640,21 @@ public sealed class FanManager : BackgroundService
                 foreach (var b in _backends) { try { b.Dispose(); } catch (Exception ex) { _log.LogError(ex, "Release failed"); } }
             }
         }
+    }
+
+    /// <summary>After sleep (or a long stall): re-open every device and re-apply fan control from scratch.</summary>
+    void Resume(TimeSpan gap)
+    {
+        _log.LogInformation("Resumed after {Gap}: re-connecting devices.", gap);
+        ErrorLog.Add($"Wake from sleep: re-connected all devices after a {gap.TotalMinutes:0} min gap.");
+        foreach (var b in _backends) { try { b.Dispose(); } catch { } }
+        _backends.Clear();
+        _mb = null; _kraken = null;
+        _deviceErrors.Clear();
+        foreach (var rt in _rt.Values) { rt.Output = -1; rt.AutoTarget = -1; rt.ZeroRpmSince = null; }
+        _identify.Clear();
+        OpenBackends();
+        Interlocked.Increment(ref _resumeCount);
     }
 
     void OpenBackends()
@@ -711,7 +808,10 @@ public sealed class FanManager : BackgroundService
             {
                 var secs = (now - since).TotalSeconds;
                 if (ch.IsPump && secs >= 3) { pumpStalled = true; alerts.Add("Kraken pump reports 0 RPM: all fans forced to 100%. Check the pump's power cable."); }
-                if (secs >= 5 && rt.EverSpun && !rt.StopLogged) { rt.StopLogged = true; if (_cfg.HealthEnabled) _health.Stopped(ch.Id, DateTime.Now); }
+                if (secs >= 5 && rt.EverSpun && !rt.StopLogged) { rt.StopLogged = true; if (_cfg.HealthEnabled) _health.Stopped(ch.Id, DateTime.Now);
+                    if (_cfg.NotifyFanStops && !IsHidden(ch))
+                        Notify("stop:" + ch.Id, $"{Name(ch)} stopped", ch.IsPump ? "The Kraken pump reports 0 RPM. All fans are at 100%. Check the pump's power cable."
+                            : "It reports 0 RPM while it should be spinning. Check that it's plugged in and nothing is blocking it.", TimeSpan.FromMinutes(30)); }
                 if (!ch.IsPump && secs >= 5 && rt.EverSpun && !IsHidden(ch)) alerts.Add($"{Name(ch)} reports 0 RPM while it should be spinning (unplugged, stalled, or zero-RPM fan).");
             }
         }
@@ -722,6 +822,31 @@ public sealed class FanManager : BackgroundService
 
         bool safety = critical || pumpStalled;
         _activeSchedule = Schedules.Active(_cfg, DateTime.Now);
+        if (_cfg.NotifyEnabled && _cfg.NotifyTemps)
+            foreach (var sn in sensors.Where(x => x.Kind is SensorKind.Cpu or SensorKind.Liquid || (x.Kind == SensorKind.Gpu && _cfg.GpuFanControl)))
+            {
+                var sp = SetpointFor(sn.Kind);
+                if (sn.ValueC is float v && v > sp.MaxC)
+                {
+                    _hotSince.TryAdd(sn.Id, now);
+                    if ((now - _hotSince[sn.Id]).TotalSeconds >= 30)
+                        Notify("hot:" + sn.Id, $"{SensorName(sn)} is running hot",
+                            $"{v:0} °C, above its Max of {sp.MaxC:0} °C for 30 seconds. Fans are speeding up to bring it down.", TimeSpan.FromMinutes(15));
+                }
+                else _hotSince.Remove(sn.Id);
+            }
+        if (_cfg.NotifyEnabled && _cfg.NotifyHealth && _cfg.HealthEnabled && DateTime.UtcNow - _lastHealthCheck > TimeSpan.FromHours(1))
+        {
+            _lastHealthCheck = DateTime.UtcNow;
+            foreach (var ch in AllChannels().Where(c => !IsHidden(c)))
+            {
+                var rep = _health.Report(ch.Id, ch.IsPump);
+                var before = _healthLevel.GetValueOrDefault(ch.Id);
+                _healthLevel[ch.Id] = rep.Level;
+                if (rep.Level == "bad" && before != "bad" && before != null)
+                    Notify("health:" + ch.Id, $"{Name(ch)} needs attention", rep.Status, TimeSpan.FromDays(1));
+            }
+        }
         int? speedCap = _activeSchedule?.MaxSpeed;
         var nowLocal = DateTime.Now;
         if (_cfg.HealthEnabled)
@@ -834,7 +959,8 @@ public sealed class FanManager : BackgroundService
                 src != null && _learn.Effect(Learner.Key(ch.Id, src)) is double ef ? Math.Round(ef * 10, 1) : null,
                 cc.Mode == FanMode.Auto && rt.LearnActive,
                 _sameAs.TryGetValue(ch.Id, out var dup) && AllChannels().FirstOrDefault(x => x.Id == dup) is { } dupCh ? Name(dupCh) : null,
-                FanType(ch, cc.Calibration)));
+                FanType(ch, cc.Calibration),
+                cc.Group, cc.Curve));
         }
 
         // --- snapshot + history ---
@@ -872,7 +998,7 @@ public sealed class FanManager : BackgroundService
                    .ToList(),
             _cfg.LearningEnabled,
             _activeSchedule is { } sch ? $"{sch.Name} ({(sch.Profile == "Custom" ? "custom" : sch.Profile.ToLowerInvariant())}{(sch.MaxSpeed is int mx ? $", max {mx}%" : "")})" : null,
-            _cfg.HealthEnabled);
+            _cfg.HealthEnabled, _cfg.Profile, _notices.ToList(), _resumeCount);
     }
 
     /// <summary>The sensors a fan follows: its chosen list, its single chosen sensor, or the default.</summary>
@@ -981,7 +1107,12 @@ public sealed class FanManager : BackgroundService
     }
 
     /// <summary>The temperature learning Auto aims for, between Idle and Max depending on the Quiet ↔ Cool balance.</summary>
-    int EffectiveBalance => _activeSchedule is { } r ? Schedules.BalanceOf(r, _cfg.AutoBalance) : _cfg.AutoBalance;
+    int EffectiveBalance => _cfg.Profile switch
+    {
+        "Quiet" => 10,
+        "Cool" => 90,
+        _ => _activeSchedule is { } r ? Schedules.BalanceOf(r, _cfg.AutoBalance) : _cfg.AutoBalance,
+    };
     float Target(Setpoint sp) => sp.MaxC - (sp.MaxC - sp.IdleC) * (0.2f + 0.8f * EffectiveBalance / 100f);
 
     /// <summary>Advances the calibration state machine for the fan being calibrated. Returns a status line.</summary>
