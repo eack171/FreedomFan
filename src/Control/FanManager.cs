@@ -7,7 +7,7 @@ namespace FanPilot.Control;
 public sealed record SensorDto(string Id, string Name, string DefaultName, string Kind, float? Value);
 public sealed record ChannelDto(
     string Id, string Name, string Mode, bool Controllable, bool IsPump,
-    float? Duty, int? Rpm, float ManualPercent, string? SourceSensorId, string? EffectiveSource,
+    float? Duty, int? Rpm, float ManualPercent, List<string> SourceSensorIds, string? EffectiveSource, List<string> EffectiveSources,
     float MinPercent, string? Override, CalibrationResult? Calibration, string? CalibrationStatus,
     int LearnProgress, double? LearnEffectPer10, bool LearnActive);
 public sealed record UsualDto(string SensorId, string Name, double?[] ByLevel);
@@ -24,6 +24,7 @@ public sealed class ChannelPatch
     public FanMode? Mode { get; set; }
     public float? ManualPercent { get; set; }
     public string? SourceSensorId { get; set; }
+    public List<string>? SourceSensorIds { get; set; }
     public bool ClearSource { get; set; }
     public float? MinPercent { get; set; }
     public List<CurvePoint>? Curve { get; set; }
@@ -58,7 +59,9 @@ public sealed class FanManager : BackgroundService
         public float AutoTarget = -1;      // hysteresis memory
         public float RaisedAtTemp;
         public DateTime? ZeroRpmSince;
-        public float Integral;             // learning Auto's correction for whatever the model gets wrong
+        public float Integral;             // (kept for compatibility)
+        public Dictionary<string, float> Integrals = new();   // learning Auto's correction, per sensor
+        public string? RaisedBy;           // sensor that last pushed the speed up (for hysteresis)
         public bool LearnActive;
     }
 
@@ -177,15 +180,16 @@ public sealed class FanManager : BackgroundService
             foreach (var ch in AllChannels())
             {
                 if (!copy.Channels.TryGetValue(ch.Id, out var cc)) continue;
-                var src = cc.SourceSensorId ?? DefaultSource(ch, sensors);
-                cc.SourceSensorId = src;
-                var sensor = sensors.FirstOrDefault(s => s.Id == src);
+                var srcs = Sources(ch, cc, sensors);
+                cc.SourceSensorIds = srcs.Count > 0 ? srcs : null;
+                cc.SourceSensorId = null;
+                var names = srcs.Select(id => sensors.FirstOrDefault(s => s.Id == id) is { } se ? SensorName(se) : id).ToList();
                 copy.FanSummary.Add(new FanSummary
                 {
                     Fan = Name(ch),
                     Mode = cc.Mode.ToString(),
-                    Follows = sensor != null ? SensorName(sensor) : "(none)",
-                    FollowsSensorId = src,
+                    Follows = names.Count > 0 ? string.Join(" + ", names) : "(none)",
+                    FollowsSensorId = string.Join(",", srcs),
                 });
             }
             return copy;
@@ -278,6 +282,9 @@ public sealed class FanManager : BackgroundService
                 Brightness = Math.Clamp(c.Brightness, 0, 100),
                 Rotation = ((c.Rotation / 90) & 3) * 90,
                 OverlaySensorId = string.IsNullOrEmpty(c.OverlaySensorId) ? null : c.OverlaySensorId,
+                OverlaySensorId2 = string.IsNullOrEmpty(c.OverlaySensorId2) ? null : c.OverlaySensorId2,
+                OverlayKind = c.OverlayKind is "None" or "Temp" or "TwoTemps" or "Clock" or "Fans" ? c.OverlayKind : "None",
+                Clock24h = c.Clock24h,
                 MaxFps = Math.Clamp(c.MaxFps, 1, 30),
             };
             ConfigStore.Save(_cfg);
@@ -297,8 +304,14 @@ public sealed class FanManager : BackgroundService
             if (p.Name != null) c.Name = string.IsNullOrWhiteSpace(p.Name) ? null : p.Name.Trim()[..Math.Min(p.Name.Trim().Length, 40)];
             if (p.Mode is FanMode m) c.Mode = m;
             if (p.ManualPercent is float mp) c.ManualPercent = Math.Clamp(mp, 0, 100);
-            if (p.ClearSource) c.SourceSensorId = null;
-            else if (p.SourceSensorId != null) c.SourceSensorId = p.SourceSensorId;
+            if (p.ClearSource) { c.SourceSensorId = null; c.SourceSensorIds = null; }
+            else if (p.SourceSensorIds != null)
+            {
+                var list = p.SourceSensorIds.Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+                c.SourceSensorIds = list.Count > 0 ? list : null;
+                c.SourceSensorId = null;
+            }
+            else if (p.SourceSensorId != null) { c.SourceSensorId = p.SourceSensorId; c.SourceSensorIds = null; }
             if (p.MinPercent is float mn) c.MinPercent = Math.Clamp(mn, 0, 100);
             if (p.Curve is { Count: >= 2 }) c.Curve = p.Curve.OrderBy(x => x.TempC)
                 .Select(x => new CurvePoint { TempC = x.TempC, Percent = Math.Clamp(x.Percent, 0, 100) }).ToList();
@@ -402,9 +415,10 @@ public sealed class FanManager : BackgroundService
             {
                 id = ch.Id,
                 name = Name(ch),
-                progress = _learn.Progress(ch.Id),
-                effectPer10 = _learn.Effect(ch.Id) is double e ? Math.Round(e * 10, 1) : (double?)null,
-                follows = _learn.FollowedSensor(ch.Id) is { } sid && AllSensors().FirstOrDefault(x => x.Id == sid) is { } se ? SensorName(se) : null,
+                progress = _learn.Progress(PrimaryKey(ch)),
+                effectPer10 = _learn.Effect(PrimaryKey(ch)) is double e ? Math.Round(e * 10, 1) : (double?)null,
+                follows = string.Join(" + ", Sources(ch, _cfg.Channels[ch.Id], AllSensors().ToList())
+                    .Select(id => AllSensors().FirstOrDefault(x => x.Id == id) is { } se ? SensorName(se) : id)),
             }).ToList();
         }
     }
@@ -414,7 +428,7 @@ public sealed class FanManager : BackgroundService
         lock (_lock)
         {
             _learn.Reset(string.IsNullOrEmpty(channelId) ? null : channelId);
-            foreach (var r in _rt.Values) r.Integral = 0;
+            foreach (var r in _rt.Values) r.Integrals.Clear();
         }
     }
 
@@ -521,7 +535,8 @@ public sealed class FanManager : BackgroundService
             var rt = _rt[ch.Id];
             float min = cc.MinPercent ?? (ch.IsPump ? 50 : 20);
             if (ch.IsPump) min = Math.Max(min, 30);
-            string? src = cc.SourceSensorId ?? DefaultSource(ch, sensors);
+            var srcs = Sources(ch, cc, sensors);
+            string? src = srcs.FirstOrDefault();
             string? overrideReason = null;
             string? calStatus = _cal?.Id == ch.Id ? CalStep(ch, cc, now)
                               : _calQueue.Contains(ch.Id) ? "Waiting to calibrate…" : null;
@@ -541,12 +556,21 @@ public sealed class FanManager : BackgroundService
                 float target;
                 if (safety) { target = 100; overrideReason = critical ? "Over max temperature" : "Pump stopped"; }
                 else if (cc.Mode == FanMode.Manual) target = Math.Max(cc.ManualPercent, min);
-                else if (src == null || !values.TryGetValue(src, out var sv) || sv is not float temp)
+                else
                 {
-                    target = 100; overrideReason = "Source sensor not reporting";
-                    alerts.Add($"{Name(ch)}: its temperature source stopped reporting, running at 100%.");
+                    var live = srcs.Where(id => values.TryGetValue(id, out var v) && v is float).ToList();
+                    if (live.Count == 0)
+                    {
+                        target = 100; overrideReason = "Source sensor not reporting";
+                        alerts.Add($"{Name(ch)}: its temperature source stopped reporting, running at 100%.");
+                    }
+                    else
+                    {
+                        if (live.Count < srcs.Count)
+                            alerts.Add($"{Name(ch)}: one of its temperature sources stopped reporting; following the others.");
+                        target = AutoTarget(ch.Id, cc, rt, live.Select(id => (id, values[id]!.Value, KindOf(id, sensors))).ToList(), min, level, dt);
+                    }
                 }
-                else target = AutoTarget(ch.Id, cc, rt, temp, min, KindOf(src, sensors), src, level, dt);
 
                 float current = rt.Output >= 0 ? rt.Output : (ch.DutyPercent ?? target);
                 float output = (overrideReason != null || cc.Mode == FanMode.Manual)
@@ -559,15 +583,19 @@ public sealed class FanManager : BackgroundService
             }
 
             // Learn from every fan we know the speed of (Auto, Manual or System), but not mid-calibration.
-            if (calStatus == null && overrideReason == null && src != null &&
-                values.TryGetValue(src, out var lv) && lv is float ltemp && ch.DutyPercent is float ld)
-                _learn.Observe(ch.Id, src, ltemp, ld, level, now, dt);
+            if (calStatus == null && overrideReason == null && ch.DutyPercent is float ld)
+                foreach (var sid in srcs)
+                    if (values.TryGetValue(sid, out var lv) && lv is float ltemp)
+                        _learn.Observe(Learner.Key(ch.Id, sid), sid, ltemp, ld, level, now, dt);
 
             chDtos.Add(new ChannelDto(
                 ch.Id, Name(ch), (ch.Controllable ? cc.Mode : FanMode.System).ToString(), ch.Controllable, ch.IsPump,
-                ch.DutyPercent, ch.Rpm, cc.ManualPercent, cc.SourceSensorId, src, min, overrideReason,
+                ch.DutyPercent, ch.Rpm, cc.ManualPercent,
+                cc.SourceSensorIds ?? (cc.SourceSensorId != null ? new List<string> { cc.SourceSensorId } : new List<string>()),
+                src, srcs, min, overrideReason,
                 cc.Calibration, calStatus,
-                _learn.Progress(ch.Id), _learn.Effect(ch.Id) is double ef ? Math.Round(ef * 10, 1) : null,
+                src == null ? 0 : _learn.Progress(Learner.Key(ch.Id, src)),
+                src != null && _learn.Effect(Learner.Key(ch.Id, src)) is double ef ? Math.Round(ef * 10, 1) : null,
                 cc.Mode == FanMode.Auto && rt.LearnActive));
         }
 
@@ -596,6 +624,17 @@ public sealed class FanManager : BackgroundService
                    .ToList(),
             _cfg.LearningEnabled);
     }
+
+    /// <summary>The sensors a fan follows: its chosen list, its single chosen sensor, or the default.</summary>
+    static List<string> Sources(IFanChannel ch, ChannelConfig cc, List<ITempSensor> sensors)
+    {
+        if (cc.SourceSensorIds is { Count: > 0 } list) return list.ToList();
+        if (cc.SourceSensorId != null) return new() { cc.SourceSensorId };
+        return DefaultSource(ch, sensors) is { } d ? new() { d } : new();
+    }
+
+    string PrimaryKey(IFanChannel ch) =>
+        Learner.Key(ch.Id, Sources(ch, _cfg.Channels[ch.Id], AllSensors().ToList()).FirstOrDefault() ?? "");
 
     string SensorName(ITempSensor s) => _cfg.SensorNames.TryGetValue(s.Id, out var n) ? n : s.Name;
 
@@ -626,7 +665,36 @@ public sealed class FanManager : BackgroundService
     /// Raises immediately; only lowers once the temp has fallen HysteresisC below where it last raised.
     /// (The learning controller will later aim for these same setpoints.)
     /// </summary>
-    float AutoTarget(string id, ChannelConfig cc, Runtime rt, float temp, float min, SensorKind kind, string src, int level, float dt)
+    /// <summary>
+    /// Auto for one fan: each sensor it follows asks for a speed (learned, or from that sensor's own
+    /// setpoint curve) and the fan runs at the highest request, so it serves whichever is hottest.
+    /// </summary>
+    float AutoTarget(string id, ChannelConfig cc, Runtime rt, List<(string Id, float Temp, SensorKind Kind)> sources,
+                     float min, int level, float dt)
+    {
+        float want = -1;
+        string? winner = null;
+        float winnerTemp = 0;
+        bool winnerLearned = false;
+        foreach (var (sid, temp, kind) in sources)
+        {
+            float d = Demand(id, cc, rt, sid, temp, kind, min, level, dt, out bool learned);
+            if (d > want) { want = d; winner = sid; winnerTemp = temp; winnerLearned = learned; }
+        }
+        rt.LearnActive = winnerLearned;
+
+        // Raise immediately; only lower once the temp that raised it has fallen HysteresisC (or another
+        // sensor now leads, or the learned model is steering).
+        if (rt.AutoTarget < 0 || want >= rt.AutoTarget || winner != rt.RaisedBy || winnerLearned ||
+            winnerTemp <= rt.RaisedAtTemp - _cfg.HysteresisC)
+        {
+            rt.AutoTarget = want; rt.RaisedAtTemp = winnerTemp; rt.RaisedBy = winner;
+        }
+        return rt.AutoTarget;
+    }
+
+    /// <summary>The speed one sensor asks for.</summary>
+    float Demand(string id, ChannelConfig cc, Runtime rt, string sid, float temp, SensorKind kind, float min, int level, float dt, out bool learned)
     {
         var sp = SetpointFor(kind);
         float curve;
@@ -637,28 +705,26 @@ public sealed class FanManager : BackgroundService
             curve = min + (100 - min) * (0.4f * x + 0.6f * x * x);
         }
 
-        float want = curve;
-        rt.LearnActive = false;
-        if (_cfg.LearningEnabled && cc.Curve == null && _learn.Ready(id, src, level) &&
-            _learn.DutyFor(id, level, Target(sp), min) is float model)
+        learned = false;
+        var key = Learner.Key(id, sid);
+        if (_cfg.LearningEnabled && cc.Curve == null && _learn.Ready(key, sid, level) &&
+            _learn.DutyFor(key, level, Target(sp), min) is float model)
         {
             // Learned: the quietest speed the model says holds the target, plus a small correction (PI)
-            // for whatever the model gets wrong. Switching load level changes "model" at once, so fans
+            // for whatever the model gets wrong. A change of load level changes "model" at once, so fans
             // react to a game starting before the temperature has climbed.
             float target = Target(sp);
             float error = temp - target;
-            rt.Integral = Math.Clamp(rt.Integral + 0.05f * error * dt, -25, 25);
-            want = Math.Clamp(model + 3f * error + rt.Integral, min, 100);
-            if (temp <= sp.IdleC - 1) { want = min; rt.Integral = Math.Min(rt.Integral, 0); }
+            float integral = Math.Clamp(rt.Integrals.GetValueOrDefault(sid) + 0.05f * error * dt, -25, 25);
+            float want = Math.Clamp(model + 3f * error + integral, min, 100);
+            if (temp <= sp.IdleC - 1) { want = min; integral = Math.Min(integral, 0); }
             if (temp >= sp.MaxC - 3) want = Math.Max(want, curve);   // near Max the setpoint curve always wins
-            rt.LearnActive = true;
+            rt.Integrals[sid] = integral;
+            learned = true;
+            return want;
         }
-        else rt.Integral = 0;
-
-        // Raise immediately; only lower once the temp has fallen HysteresisC below where it last raised.
-        if (rt.AutoTarget < 0 || want >= rt.AutoTarget) { rt.AutoTarget = want; rt.RaisedAtTemp = temp; }
-        else if (temp <= rt.RaisedAtTemp - _cfg.HysteresisC || rt.LearnActive) { rt.AutoTarget = want; rt.RaisedAtTemp = temp; }
-        return rt.AutoTarget;
+        rt.Integrals.Remove(sid);
+        return curve;
     }
 
     /// <summary>The temperature learning Auto aims for, between Idle and Max depending on the Quiet ↔ Cool balance.</summary>

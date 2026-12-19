@@ -130,3 +130,12 @@ table.learn td { padding: 5px 6px; border-bottom: 1px solid #20242c; font-varian
 .bar { display: inline-block; width: 60px; height: 6px; background: var(--panel2); border-radius: 3px; vertical-align: middle; margin-right: 6px; overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--accent); }
 .learnBadge { font-size: 11px; color: var(--accent); }
+
+.follow { position: relative; flex: 1; min-width: 0; }
+.followBtn { width: 100%; text-align: left; background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 5px; padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.followMenu { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: grid; gap: 4px; max-height: 280px; overflow: auto;
+  box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.followMenu label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text); min-width: 0; }
+.followMenu .note { margin: 2px 0 4px; }

@@ -57,7 +57,17 @@ public sealed class Learner
             if (File.Exists(FilePath)) _s = JsonSerializer.Deserialize<Store>(File.ReadAllText(FilePath)) ?? new();
         }
         catch { _s = new(); }
+        // Older files keyed models by fan only; now it's "fan|sensor" so a fan can learn several sensors.
+        foreach (var k in _s.Channels.Keys.Where(k => !k.Contains('|')).ToList())
+        {
+            var m = _s.Channels[k];
+            _s.Channels.Remove(k);
+            _s.Channels[Key(k, m.SensorId)] = m;
+        }
     }
+
+    /// <summary>Models are kept per fan *and* sensor, so a fan following several sensors learns each.</summary>
+    public static string Key(string channelId, string sensorId) => channelId + "|" + sensorId;
 
     public static int Level(float? cpuLoad) => cpuLoad switch
     {
@@ -171,7 +181,14 @@ public sealed class Learner
     public void Reset(string? channelId)
     {
         if (channelId == null) { _s = new Store(); _track.Clear(); }
-        else { _s.Channels.Remove(channelId); _track.Remove(channelId); }
+        else
+        {
+            foreach (var k in _s.Channels.Keys.Where(k => k == channelId || k.StartsWith(channelId + "|")).ToList())
+            {
+                _s.Channels.Remove(k);
+                _track.Remove(k);
+            }
+        }
         Save();
     }
 

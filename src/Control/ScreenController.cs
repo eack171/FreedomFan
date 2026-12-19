@@ -159,7 +159,14 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                 int delay;
                 Bitmap frame;
                 bool animated;
-                if (cfg.Mode == ScreenMode.Logo)
+                var info = BuildInfo(cfg);
+                if (cfg.Mode == ScreenMode.Info)
+                {
+                    frame = DrawInfoScreen(info);
+                    delay = 2000;
+                    animated = false;
+                }
+                else if (cfg.Mode == ScreenMode.Logo)
                 {
                     float duty = fans.State?.Channels.FirstOrDefault(c => c.Id == "kraken/fan")?.Duty ?? 40;
                     _angle = (_angle + 2 + duty / 100 * 10) % 360;
@@ -180,8 +187,8 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                     delay = Math.Max(delay, 1000 / Math.Max(1, cfg.MaxFps));
                 }
 
-                string? overlay = OverlayText(cfg.OverlaySensorId);
-                if (overlay != null) DrawOverlay(frame, overlay);
+                if (cfg.Mode != ScreenMode.Info && info.Count > 0) DrawOverlay(frame, info, OverlayKindOf(cfg));
+                string? overlay = info.Count == 0 ? null : string.Join("|", info.Select(i => i.Label + "=" + i.Value));
 
                 // A still picture is only re-sent when its temperature text changes (checked every 2 s).
                 bool needSend = animated || overlay != _lastOverlay || DateTime.UtcNow - _lastStaticSent > TimeSpan.FromMinutes(10);
@@ -229,11 +236,48 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         try { await Task.Delay(ms, ct); } catch (OperationCanceledException) { }
     }
 
-    string? OverlayText(string? sensorId)
+    static string OverlayKindOf(ScreenConfig cfg) => cfg.OverlayKind ?? (cfg.OverlaySensorId != null ? "Temp" : "None");
+
+    /// <summary>The label/value pairs to show, e.g. ("CPU", "45°"), ("", "10:42 PM").</summary>
+    List<(string Label, string Value)> BuildInfo(ScreenConfig cfg)
     {
-        if (sensorId == null) return null;
-        var s = fans.State?.Sensors.FirstOrDefault(x => x.Id == sensorId);
-        return s?.Value is float v ? $"{v:0}°" : "--°";
+        var st = fans.State;
+        (string, string) Temp(string? id)
+        {
+            var s = id == null ? null : st?.Sensors.FirstOrDefault(x => x.Id == id);
+            return s == null ? ("–", "--°") : (ShortLabel(s.Name), s.Value is float v ? $"{v:0}°" : "--°");
+        }
+        var items = new List<(string, string)>();
+        switch (OverlayKindOf(cfg))
+        {
+            case "Temp":
+                items.Add(Temp(cfg.OverlaySensorId ?? st?.Sensors.FirstOrDefault(x => x.Kind == "Cpu")?.Id));
+                break;
+            case "TwoTemps":
+                items.Add(Temp(cfg.OverlaySensorId ?? st?.Sensors.FirstOrDefault(x => x.Kind == "Cpu")?.Id));
+                items.Add(Temp(cfg.OverlaySensorId2 ?? st?.Sensors.FirstOrDefault(x => x.Kind is "Liquid" or "Gpu")?.Id));
+                break;
+            case "Clock":
+                var now = DateTime.Now;
+                items.Add(("", now.ToString(cfg.Clock24h ? "HH:mm" : "h:mm")));
+                items.Add(("", cfg.Clock24h ? now.ToString("ddd d MMM") : now.ToString("tt · ddd MMM d")));
+                if (cfg.OverlaySensorId != null) items.Add(Temp(cfg.OverlaySensorId));
+                break;
+            case "Fans":
+                var chans = st?.Channels ?? new();
+                var pick = chans.Where(c => c.Id is "kraken/fan" or "kraken/pump").ToList();
+                if (pick.Count == 0) pick = chans.Where(c => c.Rpm > 0).Take(2).ToList();
+                foreach (var c in pick.Take(3)) items.Add((ShortLabel(c.Name), c.Rpm is int r ? $"{r} rpm" : "–"));
+                break;
+        }
+        return items;
+    }
+
+    static string ShortLabel(string name)
+    {
+        var i = name.LastIndexOf('·');
+        var n = (i >= 0 ? name[(i + 1)..] : name).Trim();
+        return n.Length > 14 ? n[..14] : n;
     }
 
     // ---------- drawing ----------
@@ -321,23 +365,112 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         return p;
     }
 
-    /// <summary>A temperature pill along the bottom of the screen.</summary>
-    static void DrawOverlay(Bitmap bmp, string text)
+    static GraphicsPath Pill(RectangleF r)
+    {
+        var p = new GraphicsPath();
+        float d = r.Height;
+        p.AddArc(r.X, r.Y, d, d, 90, 180);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 180);
+        p.CloseFigure();
+        return p;
+    }
+
+    /// <summary>Readouts along the bottom of the logo or picture: one big pill, or two side by side.</summary>
+    static void DrawOverlay(Bitmap bmp, List<(string Label, string Value)> items, string kind)
     {
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var font = new Font("Segoe UI", 34, FontStyle.Bold, GraphicsUnit.Pixel);
-        var size = g.MeasureString(text, font);
-        var r = new RectangleF((240 - size.Width - 24) / 2, 172, size.Width + 24, 50);
-        using var pill = new GraphicsPath();
-        pill.AddArc(r.X, r.Y, 25, 50, 90, 180);
-        pill.AddArc(r.Right - 25, r.Y, 25, 50, 270, 180);
-        pill.CloseFigure();
-        using var bg = new SolidBrush(Color.FromArgb(200, 20, 20, 40));
-        g.FillPath(bg, pill);
-        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        g.DrawString(text, font, Brushes.White, r, sf);
+        using var bg = new SolidBrush(Color.FromArgb(205, 20, 20, 40));
+        using var labelFont = new Font("Segoe UI", 12, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var labelBrush = new SolidBrush(Color.FromArgb(200, 210, 220));
+        using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+
+        // the clock shows just the time on top of a picture
+        var show = kind == "Clock" ? items.Take(1).ToList() : items.Take(2).ToList();
+        if (show.Count == 1)
+        {
+            var (label, value) = show[0];
+            using var big = new Font("Segoe UI", 32, FontStyle.Bold, GraphicsUnit.Pixel);
+            var vs = g.MeasureString(value, big);
+            var ls = label == "" ? SizeF.Empty : g.MeasureString(label.ToUpperInvariant(), labelFont);
+            float w = vs.Width + (ls.Width > 0 ? ls.Width + 6 : 0) + 22;
+            var r = new RectangleF((240 - w) / 2, 176, w, 48);
+            using (var pill = Pill(r)) g.FillPath(bg, pill);
+            float x = r.X + 11;
+            if (ls.Width > 0)
+            {
+                g.DrawString(label.ToUpperInvariant(), labelFont, labelBrush, x, r.Y + (r.Height - ls.Height) / 2 + 1);
+                x += ls.Width + 6;
+            }
+            g.DrawString(value, big, Brushes.White, x, r.Y + (r.Height - vs.Height) / 2);
+        }
+        else
+        {
+            using var mid = new Font("Segoe UI", 20, FontStyle.Bold, GraphicsUnit.Pixel);
+            for (int i = 0; i < show.Count; i++)
+            {
+                var r = new RectangleF(12 + i * 112, 168, 104, 58);
+                using (var pill = Pill(new RectangleF(r.X, r.Y, r.Width, r.Height))) g.FillPath(bg, pill);
+                g.DrawString(show[i].Label.ToUpperInvariant(), labelFont, labelBrush, new RectangleF(r.X, r.Y + 5, r.Width, 16), center);
+                g.DrawString(show[i].Value, mid, Brushes.White, new RectangleF(r.X, r.Y + 20, r.Width, 34), center);
+            }
+        }
+    }
+
+    /// <summary>The info screen: navy with a band of stars and stripes, and big readouts.</summary>
+    static Bitmap DrawInfoScreen(List<(string Label, string Value)> items)
+    {
+        const int S = 240;
+        var bmp = new Bitmap(S, S, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        g.Clear(NavyDark);
+
+        // stars across the top, stripes across the bottom
+        for (int i = 0; i < 7; i++)
+            using (var st = Star(30 + i * 30, 16, 5, 2)) g.FillPath(Brushes.White, st);
+        for (int i = 0; i < 5; i++)
+            using (var b = new SolidBrush(i % 2 == 0 ? Red : Color.White)) g.FillRectangle(b, 0, 215 + i * 5, S, 5);
+
+        using var labelBrush = new SolidBrush(Color.FromArgb(180, 190, 215));
+        using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        if (items.Count == 0)
+        {
+            using var f = new Font("Segoe UI", 30, FontStyle.Bold, GraphicsUnit.Pixel);
+            g.DrawString("FREEDOM\nFAN", f, Brushes.White, new RectangleF(0, 30, S, 180), center);
+            return bmp;
+        }
+
+        bool clock = items[0].Label == "";
+        float top = 34, height = 176;
+        if (clock)
+        {
+            using var timeFont = new Font("Segoe UI", 64, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var dateFont = new Font("Segoe UI", 18, FontStyle.Bold, GraphicsUnit.Pixel);
+            g.DrawString(items[0].Value, timeFont, Brushes.White, new RectangleF(0, top, S, 80), center);
+            g.DrawString(items[1].Value.ToUpperInvariant(), dateFont, labelBrush, new RectangleF(0, top + 78, S, 24), center);
+            if (items.Count > 2)
+            {
+                using var tf = new Font("Segoe UI", 28, FontStyle.Bold, GraphicsUnit.Pixel);
+                g.DrawString($"{items[2].Label.ToUpperInvariant()}  {items[2].Value}", tf, Brushes.White, new RectangleF(0, top + 108, S, 50), center);
+            }
+            return bmp;
+        }
+
+        float row = height / items.Count;
+        float valueSize = items.Count == 1 ? 84 : items.Count == 2 ? 50 : 34;
+        float labelSize = items.Count == 1 ? 20 : 15;
+        using var vf = new Font("Segoe UI", valueSize, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var lf = new Font("Segoe UI", labelSize, FontStyle.Bold, GraphicsUnit.Pixel);
+        for (int i = 0; i < items.Count; i++)
+        {
+            float y = top + i * row;
+            g.DrawString(items[i].Label.ToUpperInvariant(), lf, labelBrush, new RectangleF(0, y, S, labelSize + 6), center);
+            g.DrawString(items[i].Value, vf, Brushes.White, new RectangleF(0, y + labelSize + 2, S, row - labelSize - 2), center);
+        }
+        return bmp;
     }
 
     /// <summary>Rotates to match the screen's orientation and packs into the Kraken's 16-bit colour format.</summary>

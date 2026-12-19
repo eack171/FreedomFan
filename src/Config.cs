@@ -28,6 +28,9 @@ public sealed class ChannelConfig
     public float ManualPercent { get; set; } = 50;
     /// <summary>Sensor id the Auto controller follows. Null = pick a sensible default.</summary>
     public string? SourceSensorId { get; set; }
+    /// <summary>Several sources: Auto runs the fan for whichever needs it most (the "hottest" one,
+    /// each judged against its own setpoints). Overrides SourceSensorId when set.</summary>
+    public List<string>? SourceSensorIds { get; set; }
     /// <summary>Lowest duty the app will ever command (except System). Pumps are clamped to at least 30.</summary>
     public float? MinPercent { get; set; }
     /// <summary>Optional custom Auto curve. When null, Auto uses the idle/max setpoints.</summary>
@@ -61,7 +64,9 @@ public enum ScreenMode
     /// <summary>The animated Freedom Fan logo (blades spin with your radiator fans).</summary>
     Logo,
     /// <summary>Your uploaded picture or GIF.</summary>
-    Image
+    Image,
+    /// <summary>A flag-themed info screen: big temperatures, a clock, or fan speeds.</summary>
+    Info
 }
 
 public sealed class FanSummary
@@ -78,8 +83,14 @@ public sealed class ScreenConfig
     public int Brightness { get; set; } = 50;
     /// <summary>0, 90, 180 or 270.</summary>
     public int Rotation { get; set; } = 0;
-    /// <summary>Sensor whose temperature is drawn on top (logo / picture modes). Null = none.</summary>
+    /// <summary>What's shown on top of the logo / picture, or on the info screen:
+    /// "None", "Temp", "TwoTemps", "Clock" or "Fans". Null (older settings) = "Temp" if a sensor is set.</summary>
+    public string? OverlayKind { get; set; }
+    /// <summary>First temperature shown (Temp, TwoTemps; also shown under the Clock).</summary>
     public string? OverlaySensorId { get; set; }
+    /// <summary>Second temperature (TwoTemps).</summary>
+    public string? OverlaySensorId2 { get; set; }
+    public bool Clock24h { get; set; }
     /// <summary>Upper limit for animation frames per second.</summary>
     public int MaxFps { get; set; } = 10;
 }

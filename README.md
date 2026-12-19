@@ -24,7 +24,9 @@ until you switch a fan to Auto or Manual.
 
 ### Fan control
 - **Per-fan modes**
-  - **Auto**: follows a temperature of your choice (CPU, Kraken liquid, or any other sensor).
+  - **Auto**: follows a temperature of your choice (CPU, Kraken liquid, GPU, or any other sensor), or
+    **several at once**: tick more than one and the fan runs for whichever is hottest, each judged
+    against its own setpoints (e.g. case fans following CPU + GPU respond to gaming on either).
   - **Manual**: a fixed speed you set with a slider.
   - **System**: hands the fan back to the BIOS (or, for the Kraken, to a sensible built-in curve).
 - **Rename** any fan (✎ on its card) and any temperature sensor (Settings → Sensor names).
@@ -51,7 +53,8 @@ until you switch a fan to Auto or Manual.
 | Liquid | 30 °C | 42 °C |
 | Other sensors | 40 °C | 70 °C |
 
-GPU fans are left to the graphics driver (AMD/NVIDIA), so there's no GPU setpoint.
+GPU fans are left to the graphics driver (AMD/NVIDIA). A GPU row (50 / 80 °C) appears in Settings only
+when a case fan follows a GPU temperature.
 
 ### Safety
 - A **CPU or liquid sensor 5 °C above its Max** forces every fan to 100% (in every mode except System).
@@ -68,9 +71,11 @@ GPU fans are left to the graphics driver (AMD/NVIDIA), so there's no GPU setpoin
 - **Control:** pump and radiator fans (the fan header on the pump), plus the liquid temperature reading.
 - **Kraken screen panel:**
   - **Show:** the Kraken's own liquid-temperature screen, the **animated Freedom Fan logo** (its blades
-    spin faster as your radiator fans speed up), or **your own picture or GIF**.
+    spin faster as your radiator fans speed up), **your own picture or GIF**, or a flag-themed
+    **Info screen** with big readouts.
+  - **Readouts** (on the info screen, or on top of the logo/picture): one temperature, two
+    temperatures (e.g. CPU and liquid), a clock (12 or 24 hour, optionally with a temperature), or fan speeds.
   - **Rotate** 0/90/180/270° and **brightness**.
-  - **On top:** draws any temperature over the logo or picture.
 - **Tested on:** Kraken (2023) / "Kraken Base", firmware 2.x. Other Z3 / 2023 / 2024 models should
   work for cooling. Screen control currently needs the Kraken (2023).
 

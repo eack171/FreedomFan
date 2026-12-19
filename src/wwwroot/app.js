@@ -8,6 +8,7 @@ const COLORS = ["#4cc2ff", "#ff7a59", "#4ade80", "#c084fc", "#ffd166", "#f472b6"
 const $ = (s, el = document) => el.querySelector(s);
 let state = null, range = 600, sensorNames = {}, channelNames = {};
 const cards = new Map();
+function short(id) { const n = sensorNames[id] || id || ""; const i = n.lastIndexOf("·"); return i >= 0 ? n.slice(i + 1).trim() : n; }
 // Headers with nothing plugged in (never seen spinning) are tucked away after a few seconds.
 const maxRpmSeen = {}; const firstSeen = {}; let showUnused = false;
 function isUnused(c) {
@@ -68,13 +69,15 @@ function render(s) {
      ${d.error ? `<div class="err">${esc(d.error)}</div>` : ""}</div>`).join("") || `<div class="note">No devices.</div>`;
 }
 
+document.addEventListener("click", () => document.querySelectorAll(".followMenu").forEach(m => m.hidden = true));
+
 // ---------- learning panel ----------
 const fmtT = (v) => v == null ? "–" : v.toFixed(0) + "°";
 function renderLearning(s) {
   $("#learnOff").hidden = s.learningEnabled;
   $("#loadNow").textContent = s.cpuLoad != null ? `CPU right now: ${s.cpuLoad.toFixed(0)}% (${s.loadLevel})` : "";
   const rows = s.channels.filter(c => c.controllable && !cards.get(c.id)?.el.hidden).map(c => {
-    const follows = (s.sensors.find(x => x.id === c.effectiveSource) || {}).name || "–";
+    const follows = (c.effectiveSources || []).map(id => (s.sensors.find(x => x.id === id) || {}).name || id).join(" + ") || "–";
     const eff = c.learnEffectPer10 == null ? "–"
       : c.learnEffectPer10 < 0.1 ? "barely affects it"
       : `+10% speed ≈ −${c.learnEffectPer10.toFixed(1)}°`;
@@ -121,14 +124,11 @@ function renderFan(c) {
   if (document.activeElement !== slider) slider.value = c.manualPercent;
   $(".manualVal", el).textContent = Math.round(slider.value) + "%";
 
-  const sel = $(".source", el);
-  if (document.activeElement !== sel) {
-    const opts = [`<option value="">Default (${esc(sensorNames[c.effectiveSource] || "none")})</option>`]
-      .concat(state.sensors.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`));
-    const html = opts.join("");
-    if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
-    sel.value = c.sourceSensorId || "";
-  }
+  $(".followBtn", el).textContent = c.sourceSensorIds.length === 0
+    ? `Default (${short(c.effectiveSource) || "none"})`
+    : c.sourceSensorIds.length === 1 ? short(c.sourceSensorIds[0])
+    : "Hottest of: " + c.sourceSensorIds.map(short).join(" + ");
+  $(".followBtn", el).title = (c.effectiveSources || []).map(id => sensorNames[id] || id).join("\n");
   const min = $(".min", el);
   if (document.activeElement !== min) min.value = c.minPercent;
 
@@ -152,7 +152,7 @@ function createCard(c) {
     <div class="learnBadge"></div>
     <div class="seg mode"><button data-mode="Auto">Auto</button><button data-mode="Manual">Manual</button><button data-mode="System">System</button></div>
     <div class="row manualRow"><label>Speed</label><input type="range" class="manual" min="0" max="100" step="1"><span class="manualVal"></span></div>
-    <div class="row autoRow"><label>Follows</label><select class="source"></select></div>
+    <div class="row autoRow"><label>Follows</label><div class="follow"><button class="followBtn"></button><div class="followMenu" hidden></div></div></div>
     <div class="note sysNote"></div>
     <div class="row"><label>Minimum</label><input type="number" class="min" min="0" max="100" step="1" style="width:70px"><span class="note">%</span></div>
     <div class="calStatus"></div>
@@ -169,8 +169,31 @@ function createCard(c) {
   slider.oninput = () => $(".manualVal", el).textContent = slider.value + "%";
   slider.onchange = () => patch({ id: c.id, manualPercent: +slider.value });
 
-  $(".source", el).onchange = (e) =>
-    patch(e.target.value ? { id: c.id, sourceSensorId: e.target.value } : { id: c.id, clearSource: true });
+  // Follows: tick one or more sensors; with several, the fan serves whichever is hottest (vs its own setpoints).
+  const menu = $(".followMenu", el);
+  $(".followBtn", el).onclick = (ev) => {
+    ev.stopPropagation();
+    document.querySelectorAll(".followMenu").forEach(m => { if (m !== menu) m.hidden = true; });
+    if (!menu.hidden) { menu.hidden = true; return; }
+    const cur = state.channels.find(x => x.id === c.id);
+    const chosen = new Set(cur.sourceSensorIds);
+    const order = [...state.sensors].sort((a, b) => (a.kind === "Other") - (b.kind === "Other"));
+    menu.innerHTML = `<p class="note">Tick one or more. With several, the fan runs for whichever is hottest.</p>` +
+      `<label><input type="checkbox" data-default ${chosen.size === 0 ? "checked" : ""}> Default (${esc(short(cur.effectiveSources[0] && chosen.size === 0 ? cur.effectiveSources[0] : "") || "automatic")})</label>` +
+      order.map(x => `<label><input type="checkbox" data-sid="${esc(x.id)}" ${chosen.has(x.id) ? "checked" : ""}> ${esc(x.name)}${x.value != null ? ` <span class="note">${x.value.toFixed(0)}°</span>` : ""}</label>`).join("");
+    menu.hidden = false;
+  };
+  menu.onclick = (ev) => ev.stopPropagation();
+  menu.onchange = (ev) => {
+    const box = ev.target;
+    if (box.dataset.default !== undefined) {
+      if (box.checked) { menu.querySelectorAll("[data-sid]").forEach(b => b.checked = false); patch({ id: c.id, clearSource: true }); }
+      return;
+    }
+    const ids = [...menu.querySelectorAll("[data-sid]:checked")].map(b => b.dataset.sid);
+    menu.querySelector("[data-default]").checked = ids.length === 0;
+    patch(ids.length ? { id: c.id, sourceSensorIds: ids } : { id: c.id, clearSource: true });
+  };
 
   $(".min", el).onchange = (e) => patch({ id: c.id, minPercent: +e.target.value });
   $(".calBtn", el).onclick = () => send("POST", "/api/calibrate?id=" + encodeURIComponent(c.id)).catch(console.error);
@@ -284,6 +307,8 @@ $("#openSettings").onclick = async () => {
   });
   try { $("#autoStart").checked = (await (await fetch("/api/autostart")).json()).enabled; } catch { }
   saveStatus("Changes save automatically");
+  const gpuIds = new Set((state?.sensors || []).filter(x => x.kind === "Gpu").map(x => x.id));
+  $("#gpuRow").hidden = !(state?.channels || []).some(c => (c.effectiveSources || []).some(id => gpuIds.has(id)));
   for (const el of form.elements) {
     if (!el.name) continue;
     if (el.id === "traySelect") continue;
@@ -353,12 +378,21 @@ async function pollScreen() {
   if (document.activeElement !== br) br.value = screen.brightness;
   $("#screenBrightVal").textContent = br.value + "%";
   $("#uploadInfo").textContent = screen.hasUpload ? (screen.uploadFrames > 1 ? `GIF, ${screen.uploadFrames} frames` : "picture saved") : "";
-  const ov = $("#screenOverlay");
-  if (document.activeElement !== ov) {
-    const opts = `<option value="">Nothing</option>` + (state?.sensors || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
-    if (ov.dataset.html !== opts) { ov.innerHTML = opts; ov.dataset.html = opts; }
-    ov.value = screen.overlaySensorId || "";
+  const sensorOpts = (first) => `<option value="">${first}</option>` + (state?.sensors || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
+  for (const [sel, val, first] of [[$("#screenOverlay"), screen.overlaySensorId, "Automatic"], [$("#screenOverlay2"), screen.overlaySensorId2, "Automatic"]]) {
+    if (document.activeElement === sel) continue;
+    const opts = sensorOpts(first);
+    if (sel.dataset.html !== opts) { sel.innerHTML = opts; sel.dataset.html = opts; }
+    sel.value = val || "";
   }
+  const kind = $("#screenKind");
+  if (document.activeElement !== kind) kind.value = screen.overlayKind || "None";
+  $("#infoLabel").textContent = screen.mode === "Info" ? "Shows" : "On top";
+  $("#sensorRow1").hidden = !["Temp", "TwoTemps", "Clock"].includes(kind.value);
+  $("#s1Label").textContent = kind.value === "Clock" ? "Also show" : kind.value === "TwoTemps" ? "First" : "Temperature";
+  $("#sensorRow2").hidden = kind.value !== "TwoTemps";
+  $("#clockRow").hidden = kind.value !== "Clock";
+  $("#clock24").checked = !!screen.clock24h;
   const fps = $("#screenFps");
   if (document.activeElement !== fps) fps.value = String(screen.maxFps);
   const liquid = screen.mode === "Liquid";
@@ -369,7 +403,9 @@ async function pollScreen() {
 async function putScreen(changes) {
   if (!screen) return;
   const body = { mode: screen.mode, brightness: screen.brightness, rotation: screen.rotation,
-                 overlaySensorId: screen.overlaySensorId || "", maxFps: screen.maxFps, ...changes };
+                 overlayKind: screen.overlayKind, overlaySensorId: screen.overlaySensorId || "",
+                 overlaySensorId2: screen.overlaySensorId2 || "", clock24h: !!screen.clock24h,
+                 maxFps: screen.maxFps, ...changes };
   await send("PUT", "/api/screen", body).catch(console.error);
   pollScreen();
 }
@@ -378,6 +414,9 @@ $("#screenRot").onclick = (e) => { const b = e.target.closest("button"); if (b) 
 $("#screenBright").oninput = (e) => $("#screenBrightVal").textContent = e.target.value + "%";
 $("#screenBright").onchange = (e) => putScreen({ brightness: +e.target.value });
 $("#screenOverlay").onchange = (e) => putScreen({ overlaySensorId: e.target.value });
+$("#screenOverlay2").onchange = (e) => putScreen({ overlaySensorId2: e.target.value });
+$("#screenKind").onchange = (e) => putScreen({ overlayKind: e.target.value });
+$("#clock24").onchange = (e) => putScreen({ clock24h: e.target.checked });
 $("#screenFps").onchange = (e) => putScreen({ maxFps: +e.target.value });
 $("#screenUpload").onclick = () => chooseFile("screen", $("#screenFile"));
 $("#screenFile").onchange = async (e) => {

@@ -144,7 +144,9 @@ api.MapGet("/screen", (FanManager m, ScreenController sc) =>
         supported = k?.ScreenSupported == true,
         error = sc.Error,
         mode = c.Mode, brightness = c.Brightness, rotation = c.Rotation,
-        overlaySensorId = c.OverlaySensorId, maxFps = c.MaxFps,
+        overlaySensorId = c.OverlaySensorId, overlaySensorId2 = c.OverlaySensorId2,
+        overlayKind = c.OverlayKind ?? (c.OverlaySensorId != null ? "Temp" : "None"), clock24h = c.Clock24h,
+        maxFps = c.MaxFps,
         hasUpload = sc.HasUpload, uploadFrames = sc.UploadFrames, fps = Math.Round(sc.Fps, 1),
     });
 });
