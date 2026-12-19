@@ -1,4 +1,4 @@
-# Freedom Fan: milestone 1
+# Freedom Fan
 
 A lightweight fan controller for Windows: motherboard fan headers + NZXT Kraken (pump and radiator fans),
 with its own control-panel window. Everything stays on your PC: the panel talks to the fan service
