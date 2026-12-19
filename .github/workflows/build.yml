@@ -1,7 +1,12 @@
-# Optional: if this folder is pushed to GitHub, every push builds FanPilot.exe
-# and attaches it to the run (Actions tab -> latest run -> Artifacts).
+# Every push to main builds FanPilot.exe on Windows and publishes it as the
+# "latest" release: https://github.com/eacker171-sketch/FanPilot/releases/latest
 name: Build FanPilot.exe
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -15,3 +20,11 @@ jobs:
         with:
           name: FanPilot
           path: dist/FanPilot.exe
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" dist/FanPilot.exe --title "FanPilot ${tag}" --latest \
+            --notes "Automatic build of ${GITHUB_SHA::7}. Download FanPilot.exe below, double-click it and accept the admin prompt."
