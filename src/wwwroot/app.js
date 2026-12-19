@@ -284,6 +284,62 @@ dlg.addEventListener("close", async () => {
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
+// ---------- Kraken screen ----------
+let screen = null, screenBusy = false;
+async function pollScreen() {
+  try {
+    screen = await (await fetch("/api/screen")).json();
+  } catch { return; }
+  const panel = $("#screenPanel");
+  panel.hidden = !screen.supported && !(state?.devices || []).some(d => /kraken/i.test(d.name));
+  $("#screenStatus").textContent = !screen.supported ? (screen.error || "Not available")
+    : screen.error ? screen.error
+    : screen.fps ? `streaming ${screen.fps} fps` : "";
+  for (const b of $("#screenMode").children) { b.classList.toggle("on", b.dataset.v === screen.mode); b.disabled = !screen.supported; }
+  for (const b of $("#screenRot").children) { b.classList.toggle("on", +b.dataset.v === screen.rotation); b.disabled = !screen.supported; }
+  const br = $("#screenBright");
+  if (document.activeElement !== br) br.value = screen.brightness;
+  $("#screenBrightVal").textContent = br.value + "%";
+  $("#uploadInfo").textContent = screen.hasUpload ? (screen.uploadFrames > 1 ? `GIF, ${screen.uploadFrames} frames` : "picture saved") : "";
+  const ov = $("#screenOverlay");
+  if (document.activeElement !== ov) {
+    const opts = `<option value="">Nothing</option>` + (state?.sensors || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
+    if (ov.dataset.html !== opts) { ov.innerHTML = opts; ov.dataset.html = opts; }
+    ov.value = screen.overlaySensorId || "";
+  }
+  const fps = $("#screenFps");
+  if (document.activeElement !== fps) fps.value = String(screen.maxFps);
+  const liquid = screen.mode === "Liquid";
+  $("#screenLiquid").hidden = !liquid;
+  $("#screenImg").hidden = liquid;
+  if (!liquid) $("#screenImg").src = "/api/screen/preview.png?t=" + Date.now();
+}
+async function putScreen(changes) {
+  if (!screen) return;
+  const body = { mode: screen.mode, brightness: screen.brightness, rotation: screen.rotation,
+                 overlaySensorId: screen.overlaySensorId || "", maxFps: screen.maxFps, ...changes };
+  await send("PUT", "/api/screen", body).catch(console.error);
+  pollScreen();
+}
+$("#screenMode").onclick = (e) => { const b = e.target.closest("button"); if (b) putScreen({ mode: b.dataset.v }); };
+$("#screenRot").onclick = (e) => { const b = e.target.closest("button"); if (b) putScreen({ rotation: +b.dataset.v }); };
+$("#screenBright").oninput = (e) => $("#screenBrightVal").textContent = e.target.value + "%";
+$("#screenBright").onchange = (e) => putScreen({ brightness: +e.target.value });
+$("#screenOverlay").onchange = (e) => putScreen({ overlaySensorId: e.target.value });
+$("#screenFps").onchange = (e) => putScreen({ maxFps: +e.target.value });
+$("#screenUpload").onclick = () => $("#screenFile").click();
+$("#screenFile").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  if (f.size > 40 * 1048576) { alert("That file is too big (40 MB max)."); return; }
+  $("#uploadInfo").textContent = "Uploading…";
+  const r = await fetch("/api/screen/upload", { method: "POST", headers: { "X-FanPilot": "1", "Content-Type": "application/octet-stream" }, body: f });
+  if (!r.ok) alert(await r.text());
+  pollScreen();
+};
+setInterval(pollScreen, 1000);
+pollScreen();
+
 // ---------- updates ----------
 let pageBuild = null, applying = false;
 function showUpdate(u) {

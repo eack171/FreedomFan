@@ -44,6 +44,30 @@
       <div id="fans" class="fans"></div>
     </section>
 
+    <section class="panel" id="screenPanel" hidden>
+      <div class="panel-head"><h2>Kraken screen</h2><span class="note" id="screenStatus"></span></div>
+      <div class="screen">
+        <div class="screen-preview"><img id="screenImg" alt=""><span id="screenLiquid">Kraken's own<br>liquid temperature</span></div>
+        <div class="screen-controls">
+          <div class="row"><label>Show</label>
+            <div class="seg" id="screenMode"><button data-v="Liquid">Liquid temp</button><button data-v="Logo">Freedom Fan logo</button><button data-v="Image">My picture / GIF</button></div>
+          </div>
+          <div class="row"><label>Picture</label>
+            <button class="ghost small" id="screenUpload">Upload picture or GIF…</button><span class="note" id="uploadInfo"></span>
+            <input type="file" id="screenFile" accept="image/*,.gif" hidden>
+          </div>
+          <div class="row"><label>Rotate</label>
+            <div class="seg" id="screenRot"><button data-v="0">0°</button><button data-v="90">90°</button><button data-v="180">180°</button><button data-v="270">270°</button></div>
+          </div>
+          <div class="row"><label>Brightness</label><input type="range" id="screenBright" min="0" max="100" step="5"><span id="screenBrightVal"></span></div>
+          <div class="row"><label>On top</label><select id="screenOverlay"></select></div>
+          <div class="row"><label>Max speed</label>
+            <select id="screenFps"><option value="5">5 fps</option><option value="10">10 fps</option><option value="15">15 fps</option><option value="20">20 fps</option><option value="30">30 fps</option></select>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="panel">
       <div class="panel-head"><h2>Fan speed (%)</h2></div>
       <div id="dutyChart" class="chart"></div>

@@ -71,6 +71,8 @@ builder.Logging.AddEventLog(o => o.SourceName = "Freedom Fan");
 
 builder.Services.AddSingleton(ConfigStore.Load());
 builder.Services.AddSingleton<Updater>();
+builder.Services.AddSingleton<ScreenController>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ScreenController>());
 builder.Services.AddHostedService<UpdateChecker>();
 builder.Services.AddSingleton<FanManager>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FanManager>());
@@ -113,6 +115,43 @@ api.MapPost("/calibrate/cancel", (FanManager m) => { m.CancelCalibration(); retu
 api.MapGet("/diagnostics", (FanManager m) => Results.Text(m.Diagnostics()));
 api.MapPut("/sensor", (FanManager m, SensorRename r) => { m.RenameSensor(r.Id, r.Name); return Results.NoContent(); });
 api.MapPut("/tray", (FanManager m, TrayChoice r) => { m.SetTraySensor(r.SensorId); return Results.NoContent(); });
+
+// Kraken screen.
+api.MapGet("/screen", (FanManager m, ScreenController sc) =>
+{
+    var c = m.GetScreenConfig();
+    var k = m.Kraken;
+    return Results.Ok(new
+    {
+        supported = k?.ScreenSupported == true,
+        error = sc.Error,
+        mode = c.Mode, brightness = c.Brightness, rotation = c.Rotation,
+        overlaySensorId = c.OverlaySensorId, maxFps = c.MaxFps,
+        hasUpload = sc.HasUpload, uploadFrames = sc.UploadFrames, fps = Math.Round(sc.Fps, 1),
+    });
+});
+api.MapPut("/screen", (FanManager m, ScreenController sc, ScreenConfig c) =>
+{
+    m.UpdateScreenConfig(c);
+    sc.Changed();
+    return Results.NoContent();
+});
+api.MapPost("/screen/upload", async (HttpContext ctx, FanManager m, ScreenController sc) =>
+{
+    var limit = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+    if (limit != null) limit.MaxRequestBodySize = 40L * 1024 * 1024;
+    using var ms = new MemoryStream();
+    await ctx.Request.Body.CopyToAsync(ms);
+    var err = sc.SetUpload(ms.ToArray());
+    if (err != null) return Results.BadRequest(err);
+    var c = m.GetScreenConfig();
+    c.Mode = ScreenMode.Image;
+    m.UpdateScreenConfig(c);
+    sc.Changed();
+    return Results.NoContent();
+});
+api.MapGet("/screen/preview.png", (ScreenController sc) =>
+    sc.PreviewPng() is { } png ? Results.File(png, "image/png") : Results.NoContent());
 
 // In-app updates.
 api.MapGet("/update", (Updater u) => Results.Ok(u.Info()));

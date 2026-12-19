@@ -1,0 +1,374 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using FanPilot.Hardware;
+
+namespace FanPilot.Control;
+
+/// <summary>
+/// Drives the Kraken screen: brightness, rotation, and what's shown.
+///  • Liquid: the Kraken's own built-in temperature screen.
+///  • Logo:   the Freedom Fan logo, drawn live; the blades spin faster as the radiator fans speed up.
+///  • Image:  your picture or GIF. GIFs (and anything with a temperature on top) are streamed frame by
+///            frame, because the Kraken's own GIF mode doesn't work on firmware 2.x.
+/// </summary>
+public sealed class ScreenController(FanManager fans, ILogger<ScreenController> log) : BackgroundService
+{
+    static readonly string Dir = Path.Combine(ConfigStore.Dir, "screen");
+    static readonly string UploadPath = Path.Combine(Dir, "upload.bin");
+
+    readonly object _lock = new();
+    List<(Bitmap Frame, int DelayMs)> _upload = new();
+    Bitmap? _preview;
+    int _generation;           // bumps whenever settings or the upload change
+    WinUsbBulk? _bulk;
+    bool _sentOnce;
+    double _angle;
+
+    public string? Error { get; private set; }
+    public double Fps { get; private set; }
+    public bool HasUpload { get { lock (_lock) return _upload.Count > 0; } }
+    public int UploadFrames { get { lock (_lock) return _upload.Count; } }
+
+    public void Changed() => Interlocked.Increment(ref _generation);
+
+    /// <summary>Accepts a picture or GIF (raw file bytes). Returns an error message, or null when OK.</summary>
+    public string? SetUpload(byte[] bytes)
+    {
+        try
+        {
+            var frames = Decode(bytes);
+            Directory.CreateDirectory(Dir);
+            File.WriteAllBytes(UploadPath, bytes);
+            lock (_lock)
+            {
+                foreach (var f in _upload) f.Frame.Dispose();
+                _upload = frames;
+            }
+            Changed();
+            return null;
+        }
+        catch (Exception ex) { return "That file couldn't be used: " + ex.Message; }
+    }
+
+    public byte[]? PreviewPng()
+    {
+        lock (_lock)
+        {
+            if (_preview == null) return null;
+            using var ms = new MemoryStream();
+            _preview.Save(ms, ImageFormat.Png);
+            return ms.ToArray();
+        }
+    }
+
+    static List<(Bitmap, int)> Decode(byte[] bytes)
+    {
+        using var ms = new MemoryStream(bytes);
+        using var img = Image.FromStream(ms);
+        var list = new List<(Bitmap, int)>();
+        int count = 1;
+        try { count = img.GetFrameCount(FrameDimension.Time); } catch { }
+        int[]? delays = null;
+        try
+        {
+            var p = img.GetPropertyItem(0x5100);   // GIF frame delays, 1/100 s each
+            if (p?.Value != null) delays = Enumerable.Range(0, p.Value.Length / 4).Select(i => BitConverter.ToInt32(p.Value, i * 4) * 10).ToArray();
+        }
+        catch { }
+        count = Math.Min(count, 300);
+        for (int i = 0; i < count; i++)
+        {
+            if (count > 1) img.SelectActiveFrame(FrameDimension.Time, i);
+            var frame = Cover(img, 240);
+            int d = delays != null && i < delays.Length && delays[i] >= 20 ? delays[i] : 100;
+            list.Add((frame, d));
+        }
+        if (list.Count == 0) throw new InvalidOperationException("no pictures in the file.");
+        return list;
+    }
+
+    /// <summary>Scales to fill a size×size square, cropping the overflow (like "cover").</summary>
+    static Bitmap Cover(Image src, int size)
+    {
+        var bmp = new Bitmap(size, size, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(bmp);
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.Clear(Color.Black);
+        float scale = Math.Max((float)size / src.Width, (float)size / src.Height);
+        float w = src.Width * scale, h = src.Height * scale;
+        g.DrawImage(src, (size - w) / 2, (size - h) / 2, w, h);
+        return bmp;
+    }
+
+    // ---------- loop ----------
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        await Task.Yield();
+        try
+        {
+            if (File.Exists(UploadPath))
+                lock (_lock) _upload = Decode(File.ReadAllBytes(UploadPath));
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Couldn't load the saved screen picture"); }
+
+        int appliedGen = -1;
+        int frameIndex = 0;
+        var fpsWatch = System.Diagnostics.Stopwatch.StartNew();
+        int fpsFrames = 0;
+        bool wasSupported = false;
+
+        while (!ct.IsCancellationRequested)
+        {
+            var k = fans.Kraken;
+            if (k == null || !k.ScreenSupported)
+            {
+                Error = k?.ScreenUnsupportedReason ?? "The Kraken isn't connected.";
+                if (wasSupported) { _bulk?.Dispose(); _bulk = null; _sentOnce = false; appliedGen = -1; }
+                wasSupported = false;
+                await Delay(2000, ct);
+                continue;
+            }
+            wasSupported = true;
+
+            var cfg = fans.GetScreenConfig();
+            int gen = Volatile.Read(ref _generation);
+            try
+            {
+                if (gen != appliedGen)
+                {
+                    k.LcdSetBrightnessRotation(cfg.Brightness, cfg.Rotation / 90);
+                    if (cfg.Mode == ScreenMode.Liquid) k.LcdLiquidMode();
+                    appliedGen = gen;
+                    frameIndex = 0;
+                    _lastStaticSent = DateTime.MinValue;
+                }
+
+                if (cfg.Mode == ScreenMode.Liquid || (cfg.Mode == ScreenMode.Image && !HasUpload))
+                {
+                    Error = cfg.Mode == ScreenMode.Image ? "Upload a picture or GIF to show it." : null;
+                    lock (_lock) { _preview?.Dispose(); _preview = null; }
+                    Fps = 0;
+                    await Delay(1000, ct);
+                    continue;
+                }
+
+                // What to draw this frame, and how long to wait before the next one.
+                int delay;
+                Bitmap frame;
+                bool animated;
+                if (cfg.Mode == ScreenMode.Logo)
+                {
+                    float duty = fans.State?.Channels.FirstOrDefault(c => c.Id == "kraken/fan")?.Duty ?? 40;
+                    _angle = (_angle + 2 + duty / 100 * 10) % 360;
+                    frame = DrawLogo(_angle);
+                    delay = 1000 / Math.Max(1, cfg.MaxFps);
+                    animated = true;
+                }
+                else
+                {
+                    lock (_lock)
+                    {
+                        frameIndex %= _upload.Count;
+                        frame = new Bitmap(_upload[frameIndex].Frame);
+                        delay = _upload[frameIndex].DelayMs;
+                        animated = _upload.Count > 1;
+                        frameIndex++;
+                    }
+                    delay = Math.Max(delay, 1000 / Math.Max(1, cfg.MaxFps));
+                }
+
+                string? overlay = OverlayText(cfg.OverlaySensorId);
+                if (overlay != null) DrawOverlay(frame, overlay);
+
+                // A still picture is only re-sent when its temperature text changes (checked every 2 s).
+                bool needSend = animated || overlay != _lastOverlay || DateTime.UtcNow - _lastStaticSent > TimeSpan.FromMinutes(10);
+                lock (_lock) { _preview?.Dispose(); _preview = new Bitmap(frame); }
+
+                if (needSend)
+                {
+                    var t0 = DateTime.UtcNow;
+                    var data = ToRgb565(frame, cfg.Rotation / 90);
+                    _bulk ??= WinUsbBulk.Open(0x1E71, k.ProductId ?? 0x300E);
+                    k.LcdSendFrame(_bulk, data, twice: !_sentOnce);
+                    _sentOnce = true;
+                    _lastOverlay = overlay;
+                    _lastStaticSent = DateTime.UtcNow;
+                    fpsFrames++;
+                    if (fpsWatch.ElapsedMilliseconds > 2000) { Fps = fpsFrames * 1000.0 / fpsWatch.ElapsedMilliseconds; fpsFrames = 0; fpsWatch.Restart(); }
+                    Error = null;
+                    int spent = (int)(DateTime.UtcNow - t0).TotalMilliseconds;
+                    delay = Math.Max(5, delay - spent);
+                }
+                frame.Dispose();
+                if (!animated) { Fps = 0; delay = 2000; }
+                await Delay(delay, ct);
+            }
+            catch (Exception ex)
+            {
+                Error = ex.Message;
+                log.LogWarning(ex, "Screen update failed");
+                _bulk?.Dispose(); _bulk = null; _sentOnce = false;
+                await Delay(3000, ct);
+            }
+        }
+
+        // Leaving: put the Kraken back on its own liquid-temperature screen instead of a frozen frame.
+        try { if (fans.Kraken is { ScreenSupported: true } kk && fans.GetScreenConfig().Mode != ScreenMode.Liquid) kk.LcdLiquidMode(); } catch { }
+        _bulk?.Dispose();
+    }
+
+    string? _lastOverlay;
+    DateTime _lastStaticSent = DateTime.MinValue;
+
+    static async Task Delay(int ms, CancellationToken ct)
+    {
+        try { await Task.Delay(ms, ct); } catch (OperationCanceledException) { }
+    }
+
+    string? OverlayText(string? sensorId)
+    {
+        if (sensorId == null) return null;
+        var s = fans.State?.Sensors.FirstOrDefault(x => x.Id == sensorId);
+        return s?.Value is float v ? $"{v:0}°" : "--°";
+    }
+
+    // ---------- drawing ----------
+
+    static readonly Color Navy = Color.FromArgb(60, 59, 110), NavyDark = Color.FromArgb(29, 28, 58), Red = Color.FromArgb(178, 34, 52);
+
+    /// <summary>The Freedom Fan case fan, drawn at 240×240 with its blades turned by angle°.</summary>
+    static Bitmap DrawLogo(double angle)
+    {
+        const int S = 240;
+        var bmp = new Bitmap(S, S, PixelFormat.Format24bppRgb);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(NavyDark);
+        float c = S / 2f;
+
+        // stars in the corners
+        using (var star = Star(0, 0, 7, 2.8f))
+            foreach (var (x, y) in new[] { (22f, 22f), (218f, 22f), (22f, 218f), (218f, 218f) })
+            {
+                using var m = new Matrix(); m.Translate(x, y);
+                using var p = (GraphicsPath)star.Clone(); p.Transform(m);
+                g.FillPath(Brushes.White, p);
+            }
+
+        // ring: red, white, then the light tunnel
+        g.FillEllipse(new SolidBrush(Red), c - 112, c - 112, 224, 224);
+        g.FillEllipse(Brushes.White, c - 104, c - 104, 208, 208);
+        using (var tunnelPath = new GraphicsPath())
+        {
+            tunnelPath.AddEllipse(c - 99, c - 99, 198, 198);
+            using var tunnel = new PathGradientBrush(tunnelPath)
+            {
+                CenterColor = Color.FromArgb(243, 243, 247),
+                SurroundColors = new[] { Color.FromArgb(160, 162, 182) },
+                FocusScales = new PointF(0.6f, 0.6f),
+            };
+            g.FillPath(tunnel, tunnelPath);
+        }
+
+        // blades
+        using var blade = new GraphicsPath();
+        // same swept blade as the app icon, in 256-unit space around (128,128)
+        blade.AddBezier(136, 102, 144, 84, 160, 62, 186, 48);
+        blade.AddBezier(186, 48, 200, 42, 210, 54, 202, 68);
+        blade.AddBezier(202, 68, 190, 88, 170, 102, 154, 114);
+        blade.CloseFigure();
+        using (var toScreen = new Matrix())
+        {
+            toScreen.Translate(c, c);
+            toScreen.Scale(0.84f, 0.84f);
+            toScreen.Translate(-128, -128);
+            blade.Transform(toScreen);
+        }
+        using var bladeBrush = new LinearGradientBrush(new RectangleF(0, 0, S, S), Color.FromArgb(226, 71, 90), Color.FromArgb(122, 16, 32), 45f);
+        using var bladeEdge = new Pen(Color.FromArgb(106, 13, 27), 1.2f);
+        for (int i = 0; i < 7; i++)
+        {
+            using var p = (GraphicsPath)blade.Clone();
+            using var m = new Matrix();
+            m.RotateAt((float)(angle + i * 360.0 / 7), new PointF(c, c));
+            p.Transform(m);
+            g.FillPath(bladeBrush, p);
+            g.DrawPath(bladeEdge, p);
+        }
+
+        // hub with star
+        g.FillEllipse(new SolidBrush(Color.FromArgb(200, 200, 210)), c - 32, c - 32, 64, 64);
+        g.FillEllipse(new SolidBrush(Navy), c - 28, c - 28, 56, 56);
+        using (var hubStar = Star(c, c, 19, 7.6f)) g.FillPath(Brushes.White, hubStar);
+        return bmp;
+    }
+
+    static GraphicsPath Star(float cx, float cy, float ro, float ri)
+    {
+        var pts = new PointF[10];
+        for (int k = 0; k < 10; k++)
+        {
+            double a = (-90 + k * 36) * Math.PI / 180;
+            float r = k % 2 == 0 ? ro : ri;
+            pts[k] = new PointF(cx + r * (float)Math.Cos(a), cy + r * (float)Math.Sin(a));
+        }
+        var p = new GraphicsPath();
+        p.AddPolygon(pts);
+        return p;
+    }
+
+    /// <summary>A temperature pill along the bottom of the screen.</summary>
+    static void DrawOverlay(Bitmap bmp, string text)
+    {
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        using var font = new Font("Segoe UI", 34, FontStyle.Bold, GraphicsUnit.Pixel);
+        var size = g.MeasureString(text, font);
+        var r = new RectangleF((240 - size.Width - 24) / 2, 172, size.Width + 24, 50);
+        using var pill = new GraphicsPath();
+        pill.AddArc(r.X, r.Y, 25, 50, 90, 180);
+        pill.AddArc(r.Right - 25, r.Y, 25, 50, 270, 180);
+        pill.CloseFigure();
+        using var bg = new SolidBrush(Color.FromArgb(200, 20, 20, 40));
+        g.FillPath(bg, pill);
+        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString(text, font, Brushes.White, r, sf);
+    }
+
+    /// <summary>Rotates to match the screen's orientation and packs into the Kraken's 16-bit colour format.</summary>
+    static byte[] ToRgb565(Bitmap src, int quarterTurns)
+    {
+        using var bmp = new Bitmap(src);
+        bmp.RotateFlip(quarterTurns switch
+        {
+            1 => RotateFlipType.Rotate90FlipNone,
+            2 => RotateFlipType.Rotate180FlipNone,
+            3 => RotateFlipType.Rotate270FlipNone,
+            _ => RotateFlipType.RotateNoneFlipNone,
+        });
+        int w = bmp.Width, h = bmp.Height;
+        var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        try
+        {
+            var row = new byte[data.Stride];
+            var outBuf = new byte[w * h * 2];
+            int o = 0;
+            for (int y = 0; y < h; y++)
+            {
+                System.Runtime.InteropServices.Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, data.Stride);
+                for (int x = 0; x < w; x++)
+                {
+                    int b = row[x * 3] >> 3, gch = row[x * 3 + 1] >> 2, r = row[x * 3 + 2] >> 3;
+                    outBuf[o++] = (byte)((r << 3) | (gch >> 3));
+                    outBuf[o++] = (byte)(((gch & 0x7) << 5) | b);
+                }
+            }
+            return outBuf;
+        }
+        finally { bmp.UnlockBits(data); }
+    }
+}

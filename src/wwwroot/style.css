@@ -109,3 +109,13 @@ button.linkish { background: none; border: 0; color: var(--accent); padding: 0; 
 .renameBtn { background: none; border: 0; color: var(--muted); padding: 0 4px; font-size: 15px; cursor: pointer; }
 .renameBtn:hover { color: var(--text); }
 #traySelect { max-width: 220px; }
+
+.screen { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
+.screen-preview { width: 200px; height: 200px; border-radius: 14px; overflow: hidden; background: #000; border: 3px solid #2a2f3a;
+  display: grid; place-items: center; flex: none; position: relative; }
+.screen-preview img { width: 100%; height: 100%; object-fit: cover; }
+.screen-preview span { position: absolute; color: var(--muted); text-align: center; font-size: 13px; }
+.screen-controls { display: grid; gap: 10px; flex: 1; min-width: 280px; }
+.screen-controls .row label { min-width: 76px; }
+.screen-controls .seg { flex-wrap: wrap; }
+.screen-controls select { flex: 0 1 260px; }

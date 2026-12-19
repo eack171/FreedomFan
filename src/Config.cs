@@ -53,6 +53,29 @@ public sealed class RpmPoint
     public int? Rpm { get; set; }
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum ScreenMode
+{
+    /// <summary>The Kraken's own liquid-temperature screen.</summary>
+    Liquid,
+    /// <summary>The animated Freedom Fan logo (blades spin with your radiator fans).</summary>
+    Logo,
+    /// <summary>Your uploaded picture or GIF.</summary>
+    Image
+}
+
+public sealed class ScreenConfig
+{
+    public ScreenMode Mode { get; set; } = ScreenMode.Liquid;
+    public int Brightness { get; set; } = 50;
+    /// <summary>0, 90, 180 or 270.</summary>
+    public int Rotation { get; set; } = 0;
+    /// <summary>Sensor whose temperature is drawn on top (logo / picture modes). Null = none.</summary>
+    public string? OverlaySensorId { get; set; }
+    /// <summary>Upper limit for animation frames per second.</summary>
+    public int MaxFps { get; set; } = 10;
+}
+
 /// <summary>Auto setpoints for one kind of sensor.</summary>
 public sealed class Setpoint
 {
@@ -84,6 +107,9 @@ public sealed class AppConfig
 
     /// <summary>Kraken models we haven't verified are read-only unless this is turned on.</summary>
     public bool AllowUnknownKraken { get; set; } = false;
+
+    /// <summary>Kraken screen settings.</summary>
+    public ScreenConfig Screen { get; set; } = new();
 
     /// <summary>Your own names for temperature sensors (sensor id → name).</summary>
     public Dictionary<string, string> SensorNames { get; set; } = new();

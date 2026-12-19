@@ -171,6 +171,29 @@ public sealed class FanManager : BackgroundService
         }
     }
 
+    public KrakenBackend? Kraken => _kraken;
+
+    public ScreenConfig GetScreenConfig()
+    {
+        lock (_lock) return JsonSerializer.Deserialize<ScreenConfig>(JsonSerializer.Serialize(_cfg.Screen))!;
+    }
+
+    public void UpdateScreenConfig(ScreenConfig c)
+    {
+        lock (_lock)
+        {
+            _cfg.Screen = new ScreenConfig
+            {
+                Mode = c.Mode,
+                Brightness = Math.Clamp(c.Brightness, 0, 100),
+                Rotation = ((c.Rotation / 90) & 3) * 90,
+                OverlaySensorId = string.IsNullOrEmpty(c.OverlaySensorId) ? null : c.OverlaySensorId,
+                MaxFps = Math.Clamp(c.MaxFps, 1, 30),
+            };
+            ConfigStore.Save(_cfg);
+        }
+    }
+
     public void SetTraySensor(string? id)
     {
         lock (_lock) { _cfg.TraySensorId = string.IsNullOrEmpty(id) ? null : id; ConfigStore.Save(_cfg); }

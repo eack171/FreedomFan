@@ -243,6 +243,73 @@ public sealed class KrakenBackend : IHardwareBackend
         catch (Exception ex) { return "NZXT HID devices: error " + ex.Message; }
     }
 
+    // ---------- LCD screen (Kraken 2023, firmware 2.x) ----------
+    // Protocol from liquidctl's kraken3 driver:
+    //   brightness + rotation:  30 02 01 <brightness 0-100> 00 00 01 <rotation 0-3>
+    //   built-in liquid screen: 38 01 02 00
+    //   picture:  36 01 00 01 06 (HID)  →  bulk: 12-byte magic + 06 00 00 00 + length (LE)  →  bulk: RGB565 pixels
+    //             →  36 02 (HID).  The very first picture after start-up has to be sent twice.
+
+    public int ScreenSize => 240;
+    public bool ScreenSupported => Connected && _writeOk && ProductId == 0x300E && Firmware?.StartsWith("2.") == true;
+    public string? ScreenUnsupportedReason =>
+        !Connected ? "The Kraken isn't connected."
+        : !_writeOk ? "The Kraken is read-only right now."
+        : ProductId != 0x300E ? "Screen control currently supports the Kraken (2023) only."
+        : Firmware?.StartsWith("2.") != true ? $"Screen control needs Kraken firmware 2.x (yours: {Firmware ?? "unknown"})."
+        : null;
+
+    static readonly byte[] BulkMagic = { 0x12, 0xFA, 0x01, 0xE8, 0xAB, 0xCD, 0xEF, 0x98, 0x76, 0x54, 0x32, 0x10 };
+
+    internal void LcdSetBrightnessRotation(int brightness, int rotationQuarterTurns)
+    {
+        lock (_io) Write(0x30, 0x02, 0x01, (byte)Math.Clamp(brightness, 0, 100), 0x00, 0x00, 0x01, (byte)(rotationQuarterTurns & 3));
+    }
+
+    internal void LcdLiquidMode()
+    {
+        lock (_io) { Write(0x38, 0x01, 0x02, 0x00); ReadReply(); }
+    }
+
+    internal void LcdSendFrame(WinUsbBulk bulk, byte[] rgb565, bool twice)
+    {
+        var header = new byte[20];
+        BulkMagic.CopyTo(header, 0);
+        header[12] = 0x06;
+        BitConverter.GetBytes(rgb565.Length).CopyTo(header, 16);
+        lock (_io)
+        {
+            for (int n = 0; n < (twice ? 2 : 1); n++)
+            {
+                Write(0x36, 0x01, 0x00, 0x01, 0x06);
+                ReadReply();
+                bulk.Write(header);
+                bulk.Write(rgb565);
+                Write(0x36, 0x02);
+                ReadReply();
+            }
+        }
+    }
+
+    /// <summary>Reads the device's answer to a command, skipping status reports. Gives up quickly.</summary>
+    void ReadReply()
+    {
+        int old = _stream!.ReadTimeout;
+        _stream.ReadTimeout = 150;
+        var until = DateTime.UtcNow.AddMilliseconds(400);
+        try
+        {
+            while (DateTime.UtcNow < until)
+            {
+                byte[] r;
+                try { r = _stream.Read(); } catch (TimeoutException) { return; }
+                int o = r.Length > 1 && r[0] == 0 ? 1 : 0;
+                if (r.Length > o && r[o] != 0x75) return;
+            }
+        }
+        finally { _stream.ReadTimeout = old; }
+    }
+
     static int SafeLen(Func<int> f) { try { return f(); } catch { return 0; } }
 
     public void Update()
@@ -250,8 +317,12 @@ public sealed class KrakenBackend : IHardwareBackend
         if (_stream == null) return;
         try
         {
-            if (_writeOk) Write(0x74, 0x01);
-            var r = ReadUntil(0x75, 0x01, out var o);
+            byte[]? r; int o;
+            lock (_io)
+            {
+                if (_writeOk) Write(0x74, 0x01);
+                r = ReadUntil(0x75, 0x01, out o);
+            }
             if (r == null) throw new TimeoutException("no status reply");
             LiquidC = r[o + 15] + r[o + 16] / 10f;
             PumpRpm = r[o + 17] | (r[o + 18] << 8);
