@@ -62,10 +62,37 @@ function render(s) {
   tb.textContent = showUnused ? "Hide empty headers" : `Show ${unused.length} empty header${unused.length === 1 ? "" : "s"}`;
   for (const id of [...cards.keys()]) if (!s.channels.some(c => c.id === id)) { cards.get(id).el.remove(); cards.delete(id); }
 
+  renderLearning(s);
   $("#devices").innerHTML = s.devices.map(d =>
     `<div class="device"><b>${esc(d.name)}</b> ${d.info ? `<span class="note">${esc(d.info)}</span>` : ""}
      ${d.error ? `<div class="err">${esc(d.error)}</div>` : ""}</div>`).join("") || `<div class="note">No devices.</div>`;
 }
+
+// ---------- learning panel ----------
+const fmtT = (v) => v == null ? "–" : v.toFixed(0) + "°";
+function renderLearning(s) {
+  $("#learnOff").hidden = s.learningEnabled;
+  $("#loadNow").textContent = s.cpuLoad != null ? `CPU right now: ${s.cpuLoad.toFixed(0)}% (${s.loadLevel})` : "";
+  const rows = s.channels.filter(c => c.controllable && !cards.get(c.id)?.el.hidden).map(c => {
+    const follows = (s.sensors.find(x => x.id === c.effectiveSource) || {}).name || "–";
+    const eff = c.learnEffectPer10 == null ? "–"
+      : c.learnEffectPer10 < 0.1 ? "barely affects it"
+      : `+10% speed ≈ −${c.learnEffectPer10.toFixed(1)}°`;
+    return `<tr><td>${esc(c.name)}</td><td>${esc(follows)}</td>
+      <td><span class="bar"><i style="width:${c.learnProgress}%"></i></span>${c.learnProgress >= 100 ? "learned" : c.learnProgress + "%"}</td>
+      <td>${eff}</td><td><button class="linkish" data-reset="${esc(c.id)}">reset</button></td></tr>`;
+  }).join("");
+  if ($("#learnRows").dataset.html !== rows) { $("#learnRows").innerHTML = rows; $("#learnRows").dataset.html = rows; }
+  const usual = (s.usual || []).map(u => `<tr><td>${esc(u.name)}</td>${u.byLevel.map(v => `<td>${fmtT(v)}</td>`).join("")}</tr>`).join("");
+  if ($("#usualRows").dataset.html !== usual) { $("#usualRows").innerHTML = usual; $("#usualRows").dataset.html = usual; }
+}
+$("#learnRows").onclick = (e) => {
+  const id = e.target.dataset?.reset;
+  if (id && confirm("Forget what Auto learned about this fan?")) send("POST", "/api/learning/reset?id=" + encodeURIComponent(id)).catch(console.error);
+};
+$("#learnResetAll").onclick = () => {
+  if (confirm("Forget everything Auto has learned? It starts learning again from scratch.")) send("POST", "/api/learning/reset").catch(console.error);
+};
 
 // ---------- fan cards ----------
 function renderFan(c) {
@@ -106,6 +133,8 @@ function renderFan(c) {
   if (document.activeElement !== min) min.value = c.minPercent;
 
   $(".calStatus", el).textContent = c.calibrationStatus || "";
+  $(".learnBadge", el).textContent = c.mode !== "Auto" ? "" : c.learnActive ? "Auto: running on what it learned"
+    : state.learningEnabled ? `Auto: learning ${c.learnProgress}% (using the setpoint curve meanwhile)` : "Auto: setpoint curve";
   $(".calBtn", el).disabled = !c.controllable || !!c.calibrationStatus;
   const cal = c.calibration;
   $(".calInfo", el).textContent = !cal ? "Not calibrated"
@@ -120,6 +149,7 @@ function createCard(c) {
   el.innerHTML = `
     <div class="fan-top"><div class="fan-name" title="Click to rename"></div><button class="renameBtn" title="Rename">✎</button>${c.isPump ? '<span class="tag">pump</span>' : ""}</div>
     <div class="fan-nums"><div><b class="rpm"></b><span>RPM</span></div><div><b class="duty"></b><span>%</span></div></div>
+    <div class="learnBadge"></div>
     <div class="seg mode"><button data-mode="Auto">Auto</button><button data-mode="Manual">Manual</button><button data-mode="System">System</button></div>
     <div class="row manualRow"><label>Speed</label><input type="range" class="manual" min="0" max="100" step="1"><span class="manualVal"></span></div>
     <div class="row autoRow"><label>Follows</label><select class="source"></select></div>
@@ -313,7 +343,7 @@ async function pollScreen() {
     screen = await (await fetch("/api/screen")).json();
   } catch { return; }
   const panel = $("#screenPanel");
-  panel.hidden = !screen.supported && !(state?.devices || []).some(d => /kraken/i.test(d.name));
+  panel.hidden = !screen.supported && !(state?.channels || []).some(c => c.id.startsWith("kraken/"));
   $("#screenStatus").textContent = !screen.supported ? (screen.error || "Not available")
     : screen.error ? screen.error
     : screen.fps ? `streaming ${screen.fps} fps` : "";

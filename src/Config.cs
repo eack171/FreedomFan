@@ -121,6 +121,15 @@ public sealed class AppConfig
     /// <summary>Auto won't lower a fan until the source is this many degrees below where it raised it.</summary>
     public float HysteresisC { get; set; } = 2;
 
+    /// <summary>"Auto" = look for an NZXT Kraken; "Off" = this PC doesn't have one, don't look.</summary>
+    public string KrakenMode { get; set; } = "Auto";
+
+    /// <summary>Auto learns how each fan affects its temperature and uses that (otherwise: setpoint curve only).</summary>
+    public bool LearningEnabled { get; set; } = true;
+
+    /// <summary>Auto's balance, 0 = quietest (runs closer to Max), 100 = coolest (aims for Idle).</summary>
+    public int AutoBalance { get; set; } = 40;
+
     /// <summary>Kraken models we haven't verified are read-only unless this is turned on.</summary>
     public bool AllowUnknownKraken { get; set; } = false;
 

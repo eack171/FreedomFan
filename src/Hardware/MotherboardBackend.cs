@@ -19,6 +19,12 @@ public sealed class MotherboardBackend : IHardwareBackend
     readonly List<IFanChannel> _channels = new();
     readonly List<ITempSensor> _sensors = new();
 
+    ISensor? _cpuLoad, _cpuPower;
+    /// <summary>Total CPU load (%), used by Auto to know how hard the PC is working.</summary>
+    public float? CpuLoad => _cpuLoad?.Value;
+    /// <summary>CPU package power (W), when the CPU reports it.</summary>
+    public float? CpuPower => _cpuPower?.Value;
+
     public string Name => "Motherboard";
     public IReadOnlyList<IFanChannel> Channels => _channels;
     public IReadOnlyList<ITempSensor> Sensors => _sensors;
@@ -34,6 +40,11 @@ public sealed class MotherboardBackend : IHardwareBackend
             {
                 if (s.SensorType == SensorType.Temperature)
                     _sensors.Add(new LhmTemp(s, Classify(hw, s)));
+                if (hw.HardwareType == HardwareType.Cpu)
+                {
+                    if (s.SensorType == SensorType.Load && s.Name.Contains("Total", StringComparison.OrdinalIgnoreCase)) _cpuLoad ??= s;
+                    if (s.SensorType == SensorType.Power && s.Name.Contains("Package", StringComparison.OrdinalIgnoreCase)) _cpuPower ??= s;
+                }
             }
 
             // Only Super I/O fan headers. GPU fans stay with the GPU driver for now.

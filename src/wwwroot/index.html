@@ -44,6 +44,18 @@
       <div id="fans" class="fans"></div>
     </section>
 
+    <section class="panel" id="learnPanel">
+      <div class="panel-head"><h2>What Auto has learned</h2><span class="note" id="loadNow"></span><div class="spacer"></div>
+        <button class="ghost small" id="learnResetAll">Reset all learning</button></div>
+      <p class="note" id="learnOff" hidden>Learning is turned off in Settings, so Auto uses the setpoint curve only.</p>
+      <div class="learn-grid">
+        <table class="learn"><thead><tr><th>Fan</th><th>Follows</th><th>Learning</th><th>Effect</th><th></th></tr></thead><tbody id="learnRows"></tbody></table>
+        <table class="learn"><thead><tr><th>Usual temps</th><th>idle</th><th>light</th><th>busy</th><th>heavy</th></tr></thead><tbody id="usualRows"></tbody></table>
+      </div>
+      <p class="note">Auto learns from normal use: how warm things settle at each level of CPU load, and how much each fan actually cools what it follows.
+        Fans use the setpoint curve until they've learned enough, then run at the quietest speed that holds your target.</p>
+    </section>
+
     <section class="panel" id="screenPanel" hidden>
       <div class="panel-head"><h2>Kraken screen</h2><span class="note" id="screenStatus"></span></div>
       <div class="screen">
@@ -93,6 +105,12 @@
           GPU fans are left to AMD's driver.</p>
       </fieldset>
       <fieldset>
+        <legend>Auto mode</legend>
+        <label class="check"><input type="checkbox" name="learningEnabled"> Learn from my PC (otherwise Auto uses the setpoint curve only)</label>
+        <label>Quiet ↔ Cool <input type="range" name="autoBalance" min="0" max="100" step="5" style="flex:0 1 220px"></label>
+        <p class="note">Quiet lets temperatures sit closer to Max; Cool aims for your Idle temperatures.</p>
+      </fieldset>
+      <fieldset>
         <legend>Smoothness</legend>
         <label>Ramp up (%/s) <input type="number" name="rampUpPerSec" min="1" max="100" step="1"></label>
         <label>Ramp down (%/s) <input type="number" name="rampDownPerSec" min="0.5" max="100" step="0.5"></label>
@@ -100,6 +118,7 @@
       </fieldset>
       <fieldset>
         <legend>General</legend>
+        <label>NZXT Kraken <select name="krakenMode"><option value="Auto">Detect automatically</option><option value="Off">This PC doesn't have one</option></select></label>
         <label>Tray icon shows <select name="traySensorId" id="traySelect"></select></label>
         <label>Tray icon style <select name="trayStyle"><option value="Flag">Flag (stars and stripes)</option><option value="Big">Big number</option></select></label>
         <label class="check"><input type="checkbox" name="minimizeToTray"> Closing the window keeps Freedom Fan in the tray</label>

@@ -130,6 +130,10 @@ api.MapGet("/diagnostics", (FanManager m) => Results.Text(m.Diagnostics()));
 api.MapPut("/sensor", (FanManager m, SensorRename r) => { m.RenameSensor(r.Id, r.Name); return Results.NoContent(); });
 api.MapPut("/tray", (FanManager m, TrayChoice r) => { m.SetTraySensor(r.SensorId); return Results.NoContent(); });
 
+// Learning Auto.
+api.MapGet("/learning", (FanManager m) => Results.Ok(m.LearningInfo()));
+api.MapPost("/learning/reset", (FanManager m, string? id) => { m.ResetLearning(id); return Results.NoContent(); });
+
 // Kraken screen.
 api.MapGet("/screen", (FanManager m, ScreenController sc) =>
 {

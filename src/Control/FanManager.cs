@@ -8,11 +8,14 @@ public sealed record SensorDto(string Id, string Name, string DefaultName, strin
 public sealed record ChannelDto(
     string Id, string Name, string Mode, bool Controllable, bool IsPump,
     float? Duty, int? Rpm, float ManualPercent, string? SourceSensorId, string? EffectiveSource,
-    float MinPercent, string? Override, CalibrationResult? Calibration, string? CalibrationStatus);
+    float MinPercent, string? Override, CalibrationResult? Calibration, string? CalibrationStatus,
+    int LearnProgress, double? LearnEffectPer10, bool LearnActive);
+public sealed record UsualDto(string SensorId, string Name, double?[] ByLevel);
 public sealed record DeviceDto(string Name, string? Info, string? Error);
 public sealed record StateDto(
     long Time, List<SensorDto> Sensors, List<ChannelDto> Channels,
-    List<string> Alerts, List<DeviceDto> Devices, bool SafetyActive, bool Calibrating);
+    List<string> Alerts, List<DeviceDto> Devices, bool SafetyActive, bool Calibrating,
+    float? CpuLoad, string LoadLevel, List<UsualDto> Usual, bool LearningEnabled);
 
 public sealed class ChannelPatch
 {
@@ -55,7 +58,12 @@ public sealed class FanManager : BackgroundService
         public float AutoTarget = -1;      // hysteresis memory
         public float RaisedAtTemp;
         public DateTime? ZeroRpmSince;
+        public float Integral;             // learning Auto's correction for whatever the model gets wrong
+        public bool LearnActive;
     }
+
+    readonly Learner _learn = new();
+    MotherboardBackend? _mb;
 
     // ---------- calibration ----------
     // One fan at a time: spin to 100% for max RPM, step down to find where it stops, then step up
@@ -124,6 +132,9 @@ public sealed class FanManager : BackgroundService
                     case "allowunknownkraken": _cfg.AllowUnknownKraken = v.GetBoolean(); break;
                     case "autocheckupdates": _cfg.AutoCheckUpdates = v.GetBoolean(); break;
                     case "minimizetotray": _cfg.MinimizeToTray = v.GetBoolean(); break;
+                    case "krakenmode": _cfg.KrakenMode = v.GetString() == "Off" ? "Off" : "Auto"; ApplyKrakenMode(); break;
+                    case "learningenabled": _cfg.LearningEnabled = v.GetBoolean(); break;
+                    case "autobalance": _cfg.AutoBalance = Math.Clamp(v.GetInt32(), 0, 100); break;
                     case "traystyle": _cfg.TrayStyle = v.GetString() == "Big" ? "Big" : "Flag"; break;
                     case "traysensorid":
                         var t = v.ValueKind == JsonValueKind.String ? v.GetString() : null;
@@ -327,6 +338,7 @@ public sealed class FanManager : BackgroundService
             lock (_lock)
             {
                 _log.LogInformation("Stopping: handing all fans back to system control.");
+                _learn.Save();
                 foreach (var b in _backends) { try { b.Dispose(); } catch (Exception ex) { _log.LogError(ex, "Release failed"); } }
             }
         }
@@ -339,6 +351,7 @@ public sealed class FanManager : BackgroundService
             var mb = new MotherboardBackend();
             mb.Open();
             _backends.Add(mb);
+            _mb = mb;
         }
         catch (Exception ex)
         {
@@ -346,6 +359,12 @@ public sealed class FanManager : BackgroundService
             _log.LogError(ex, "Motherboard backend failed");
         }
 
+        if (_cfg.KrakenMode != "Off") StartKraken();
+        EnsureChannels();
+    }
+
+    void StartKraken()
+    {
         try
         {
             _kraken = new KrakenBackend(() => _cfg, _log);
@@ -357,8 +376,46 @@ public sealed class FanManager : BackgroundService
             _deviceErrors.Add("Kraken: " + ex.Message);
             _log.LogError(ex, "Kraken backend failed");
         }
+    }
 
-        EnsureChannels();
+    /// <summary>Turns Kraken support on ("Auto") or off ("Off", for PCs without one) without a restart.</summary>
+    void ApplyKrakenMode()
+    {
+        if (_cfg.KrakenMode == "Off" && _kraken != null)
+        {
+            try { _kraken.Dispose(); } catch { }
+            _backends.Remove(_kraken);
+            _kraken = null;
+        }
+        else if (_cfg.KrakenMode != "Off" && _kraken == null)
+        {
+            StartKraken();
+            EnsureChannels();
+        }
+    }
+
+    public object LearningInfo()
+    {
+        lock (_lock)
+        {
+            return AllChannels().Select(ch => new
+            {
+                id = ch.Id,
+                name = Name(ch),
+                progress = _learn.Progress(ch.Id),
+                effectPer10 = _learn.Effect(ch.Id) is double e ? Math.Round(e * 10, 1) : (double?)null,
+                follows = _learn.FollowedSensor(ch.Id) is { } sid && AllSensors().FirstOrDefault(x => x.Id == sid) is { } se ? SensorName(se) : null,
+            }).ToList();
+        }
+    }
+
+    public void ResetLearning(string? channelId)
+    {
+        lock (_lock)
+        {
+            _learn.Reset(string.IsNullOrEmpty(channelId) ? null : channelId);
+            foreach (var r in _rt.Values) r.Integral = 0;
+        }
     }
 
     /// <summary>Adds config + runtime state for any channel that appeared (e.g. Kraken connected late).</summary>
@@ -386,7 +443,9 @@ public sealed class FanManager : BackgroundService
         float dt = (float)Math.Clamp((now - _lastTick).TotalSeconds, 0.1, 5);
         _lastTick = now;
 
-        if (_kraken is { Connected: false } && now - _lastKrakenRetry > TimeSpan.FromSeconds(10))
+        // Retry a missing Kraken every 10 s if we've seen one before, otherwise just once a minute.
+        if (_kraken is { Connected: false } &&
+            now - _lastKrakenRetry > TimeSpan.FromSeconds(_kraken.ProductId == null ? 60 : 10))
         {
             _lastKrakenRetry = now;
             try { _kraken.TryConnect(); } catch (Exception ex) { _log.LogWarning(ex, "Kraken retry failed"); }
@@ -407,6 +466,10 @@ public sealed class FanManager : BackgroundService
         var sensors = AllSensors().ToList();
         var values = sensors.ToDictionary(s => s.Id, s => s.ValueC);
         var alerts = new List<string>();
+        int level = Learner.Level(_mb?.CpuLoad);
+        foreach (var se in sensors)
+            if (se.Kind is SensorKind.Cpu or SensorKind.Liquid && se.ValueC is float tv) _learn.ObserveAverage(se.Id, tv, level);
+        _learn.SaveIfDue(now);
 
         // --- safety checks ---
         bool critical = false;
@@ -432,7 +495,7 @@ public sealed class FanManager : BackgroundService
             }
         }
 
-        if (_camRunning)
+        if (_camRunning && _kraken != null)
             alerts.Add("NZXT software is running (" + string.Join(", ", KrakenBackend.NzxtProcesses()) +
                        "). Quit it from the tray or Task Manager so it doesn't fight Freedom Fan over the Kraken.");
 
@@ -483,7 +546,7 @@ public sealed class FanManager : BackgroundService
                     target = 100; overrideReason = "Source sensor not reporting";
                     alerts.Add($"{Name(ch)}: its temperature source stopped reporting, running at 100%.");
                 }
-                else target = AutoTarget(cc, rt, temp, min, KindOf(src, sensors));
+                else target = AutoTarget(ch.Id, cc, rt, temp, min, KindOf(src, sensors), src, level, dt);
 
                 float current = rt.Output >= 0 ? rt.Output : (ch.DutyPercent ?? target);
                 float output = (overrideReason != null || cc.Mode == FanMode.Manual)
@@ -495,19 +558,28 @@ public sealed class FanManager : BackgroundService
                 catch (Exception ex) { alerts.Add($"{Name(ch)}: couldn't set speed ({ex.Message})."); }
             }
 
+            // Learn from every fan we know the speed of (Auto, Manual or System), but not mid-calibration.
+            if (calStatus == null && overrideReason == null && src != null &&
+                values.TryGetValue(src, out var lv) && lv is float ltemp && ch.DutyPercent is float ld)
+                _learn.Observe(ch.Id, src, ltemp, ld, level, now, dt);
+
             chDtos.Add(new ChannelDto(
                 ch.Id, Name(ch), (ch.Controllable ? cc.Mode : FanMode.System).ToString(), ch.Controllable, ch.IsPump,
                 ch.DutyPercent, ch.Rpm, cc.ManualPercent, cc.SourceSensorId, src, min, overrideReason,
-                cc.Calibration, calStatus));
+                cc.Calibration, calStatus,
+                _learn.Progress(ch.Id), _learn.Effect(ch.Id) is double ef ? Math.Round(ef * 10, 1) : null,
+                cc.Mode == FanMode.Auto && rt.LearnActive));
         }
 
         // --- snapshot + history ---
         var devices = new List<DeviceDto>();
         foreach (var e in _deviceErrors) devices.Add(new DeviceDto("Startup", null, e));
         if (_kraken != null)
-            devices.Add(new DeviceDto(_kraken.Name,
-                _kraken.ProductId is int pid ? $"USB 0x{pid:X4}, firmware {_kraken.Firmware ?? "?"}" + (_kraken.Verified ? "" : " (unverified model)") : null,
-                _kraken.Error));
+            devices.Add(_kraken.ProductId == null
+                ? new DeviceDto("NZXT Kraken", "Not detected. That's fine if this PC doesn't have one: turn Kraken support off in Settings.", null)
+                : new DeviceDto(_kraken.Name,
+                    $"USB 0x{_kraken.ProductId:X4}, firmware {_kraken.Firmware ?? "?"}" + (_kraken.Verified ? "" : " (unverified model)"),
+                    _kraken.Error));
 
         long t = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var hist = new Dictionary<string, float?>();
@@ -517,7 +589,12 @@ public sealed class FanManager : BackgroundService
 
         State = new StateDto(t,
             sensors.Select(s => new SensorDto(s.Id, SensorName(s), s.Name, s.Kind.ToString(), s.ValueC)).ToList(),
-            chDtos, alerts.Distinct().ToList(), devices, safety, _cal != null || _calQueue.Count > 0);
+            chDtos, alerts.Distinct().ToList(), devices, safety, _cal != null || _calQueue.Count > 0,
+            _mb?.CpuLoad, Learner.LevelNames[level],
+            sensors.Where(x => x.Kind is SensorKind.Cpu or SensorKind.Liquid)
+                   .Select(x => new UsualDto(x.Id, SensorName(x), Enumerable.Range(0, Learner.Levels).Select(l => _learn.Average(x.Id, l) is double a ? Math.Round(a, 1) : (double?)null).ToArray()))
+                   .ToList(),
+            _cfg.LearningEnabled);
     }
 
     string SensorName(ITempSensor s) => _cfg.SensorNames.TryGetValue(s.Id, out var n) ? n : s.Name;
@@ -549,20 +626,43 @@ public sealed class FanManager : BackgroundService
     /// Raises immediately; only lowers once the temp has fallen HysteresisC below where it last raised.
     /// (The learning controller will later aim for these same setpoints.)
     /// </summary>
-    float AutoTarget(ChannelConfig cc, Runtime rt, float temp, float min, SensorKind kind)
+    float AutoTarget(string id, ChannelConfig cc, Runtime rt, float temp, float min, SensorKind kind, string src, int level, float dt)
     {
-        float want;
-        if (cc.Curve is { Count: >= 2 }) want = Math.Max(min, Interp(cc.Curve, temp));
+        var sp = SetpointFor(kind);
+        float curve;
+        if (cc.Curve is { Count: >= 2 }) curve = Math.Max(min, Interp(cc.Curve, temp));
         else
         {
-            var sp = SetpointFor(kind);
             float x = Math.Clamp((temp - sp.IdleC) / Math.Max(1, sp.MaxC - sp.IdleC), 0, 1);
-            want = min + (100 - min) * (0.4f * x + 0.6f * x * x);
+            curve = min + (100 - min) * (0.4f * x + 0.6f * x * x);
         }
+
+        float want = curve;
+        rt.LearnActive = false;
+        if (_cfg.LearningEnabled && cc.Curve == null && _learn.Ready(id, src, level) &&
+            _learn.DutyFor(id, level, Target(sp), min) is float model)
+        {
+            // Learned: the quietest speed the model says holds the target, plus a small correction (PI)
+            // for whatever the model gets wrong. Switching load level changes "model" at once, so fans
+            // react to a game starting before the temperature has climbed.
+            float target = Target(sp);
+            float error = temp - target;
+            rt.Integral = Math.Clamp(rt.Integral + 0.05f * error * dt, -25, 25);
+            want = Math.Clamp(model + 3f * error + rt.Integral, min, 100);
+            if (temp <= sp.IdleC - 1) { want = min; rt.Integral = Math.Min(rt.Integral, 0); }
+            if (temp >= sp.MaxC - 3) want = Math.Max(want, curve);   // near Max the setpoint curve always wins
+            rt.LearnActive = true;
+        }
+        else rt.Integral = 0;
+
+        // Raise immediately; only lower once the temp has fallen HysteresisC below where it last raised.
         if (rt.AutoTarget < 0 || want >= rt.AutoTarget) { rt.AutoTarget = want; rt.RaisedAtTemp = temp; }
-        else if (temp <= rt.RaisedAtTemp - _cfg.HysteresisC) { rt.AutoTarget = want; rt.RaisedAtTemp = temp; }
+        else if (temp <= rt.RaisedAtTemp - _cfg.HysteresisC || rt.LearnActive) { rt.AutoTarget = want; rt.RaisedAtTemp = temp; }
         return rt.AutoTarget;
     }
+
+    /// <summary>The temperature learning Auto aims for, between Idle and Max depending on the Quiet ↔ Cool balance.</summary>
+    float Target(Setpoint sp) => sp.MaxC - (sp.MaxC - sp.IdleC) * (0.2f + 0.8f * _cfg.AutoBalance / 100f);
 
     /// <summary>Advances the calibration state machine for the fan being calibrated. Returns a status line.</summary>
     string CalStep(IFanChannel ch, ChannelConfig cc, DateTime now)

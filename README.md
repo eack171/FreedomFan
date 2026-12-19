@@ -1,62 +1,135 @@
 # Freedom Fan
 
-A lightweight fan controller for Windows: motherboard fan headers + NZXT Kraken (pump and radiator fans),
-with its own control-panel window. Everything stays on your PC: the panel talks to the fan service
-over 127.0.0.1, which nothing outside your computer can reach.
+*by Eack171*
 
-## What's in this milestone
-- Background service (runs as a Windows service or from an admin terminal)
-- Motherboard fan headers via LibreHardwareMonitorLib
-- NZXT Kraken pump + radiator fan header via its own USB driver (no NZXT CAM needed)
-- Per-fan modes: **Auto** / **Manual** / **System**
-- Safety layer: critical temps or a stopped pump force fans to 100%; a dead sensor forces its fan to 100%
-- Dashboard: live temps, fan cards, temperature and fan-speed graphs (10 min / 1 h / 24 h), settings, rename fans
+A lightweight fan controller for Windows. It runs your motherboard's fan headers and, if you have one,
+an NZXT Kraken (pump, radiator fans and its screen), with an Auto mode that learns how your PC behaves.
+Everything stays on your PC: the control panel talks to the fan service over 127.0.0.1, which nothing
+outside your computer can reach.
 
-Auto currently uses a smooth curve with hysteresis. The learning controller, calibration, Kraken screen
-(pictures) and tray icon come in the next milestones.
+## Download
 
-## Get FreedomFan.exe
-1. Double-click **Build FreedomFan.exe.bat**. If the .NET 8 SDK isn't installed, it opens the download
-   page; install "SDK x64" once and run the .bat again. (Only needed to build. The exe itself runs on
-   any Windows 10/11 x64 PC with nothing else installed.)
-2. You get **dist\FreedomFan.exe**, one file with the dashboard built in.
+Get **FreedomFan.exe** from the **[latest release](https://github.com/eacker171-sketch/FreedomFan/releases/latest)**.
+It's one self-contained file: nothing else to install on Windows 10/11 (x64).
 
-Alternative: push this folder to a GitHub repo and GitHub builds the exe for you
-(Actions tab -> latest run -> Artifacts).
+1. **If you have an NZXT Kraken, fully close NZXT CAM** (tray icon too). Only one program can drive the Kraken.
+2. Double-click **FreedomFan.exe** and accept the admin prompt. (Windows may say "Unknown publisher"
+   because the exe isn't code-signed: click **More info → Run anyway**.)
+3. The control panel opens in Freedom Fan's own window, and a temperature icon appears in the taskbar tray.
 
-## First test run
-1. **Fully close NZXT CAM**, including its tray icon. CAM locks the Kraken.
-2. Double-click **FreedomFan.exe** and accept the admin prompt. The control panel opens in Freedom Fan's
-   own window (no browser). Closing the window stops Freedom Fan and hands the fans back to BIOS/Kraken.
+On first run **every fan starts in System mode** (the BIOS keeps control), so Freedom Fan only watches
+until you switch a fan to Auto or Manual.
 
-On first run **every fan starts in System mode**, so Freedom Fan only watches. Check that:
-- your CPU, GPU and **Kraken · Liquid** temps show up
-- the **Devices** panel shows your Kraken with a USB id and firmware version
-- every motherboard fan header you use has a card with a sensible RPM
+## Features
 
-Then switch one case fan to **Manual**, move the slider, and listen/watch the RPM change.
-Do the same with **Radiator fans**, then the **pump**. Close the window: everything goes back to System.
+### Fan control
+- **Per-fan modes**
+  - **Auto**: follows a temperature of your choice (CPU, Kraken liquid, or any other sensor).
+  - **Manual**: a fixed speed you set with a slider.
+  - **System**: hands the fan back to the BIOS (or, for the Kraken, to a sensible built-in curve).
+- **Rename** any fan (✎ on its card) and any temperature sensor (Settings → Sensor names).
+- **Calibrate** (per fan, or *Calibrate all*): finds each fan's top speed and the lowest speed it
+  reliably runs at, and sets its Minimum so it can never stall. Takes about a minute per fan.
+- **Empty headers** (nothing plugged in) are tucked away behind a "Show empty headers" link.
 
-## Run it in the background, starting with Windows
-From an admin terminal next to the exe:
+### Learning Auto mode
+- Auto learns from normal use, separately for every fan:
+  - how warm things usually settle at each level of CPU load (idle / light / busy / heavy), and
+  - how much that fan actually cools what it follows ("+10% speed ≈ −1.6 °C").
+- Once a fan has learned enough, Auto runs it at the **quietest speed that holds your target**. It also
+  reacts the moment CPU load changes, so fans rise as a game starts, before temperatures climb.
+- Until then (and if you turn learning off) Auto uses the **setpoint curve**: minimum speed at or below
+  **Idle**, rising to 100% at **Max**.
+- **Quiet ↔ Cool** (Settings) chooses how close to Max the learned Auto lets temperatures sit.
+- The **What Auto has learned** panel shows each fan's progress, its learned effect, and your usual
+  temperatures. Learning can be reset per fan or all at once.
+
+### Setpoints (Settings → Auto setpoints)
+| Sensor | Idle | Max |
+|---|---|---|
+| CPU | 50 °C | 75 °C |
+| Liquid | 30 °C | 42 °C |
+| Other sensors | 40 °C | 70 °C |
+
+GPU fans are left to the graphics driver (AMD/NVIDIA), so there's no GPU setpoint.
+
+### Safety
+- A **CPU or liquid sensor 5 °C above its Max** forces every fan to 100% (in every mode except System).
+- **Kraken pump at 0 RPM** for 3 seconds: every fan to 100%, with an alert.
+- **A fan's temperature source stops reporting**: that fan goes to 100%.
+- **Kraken firmware backstop**: every speed sent to the Kraken also ramps to 100% near the emergency
+  liquid temperature, enforced by the cooler itself even if Freedom Fan crashes.
+- **Calibration** stops automatically if a safety rule kicks in.
+- **On exit**, every fan goes back to BIOS / Kraken control.
+
+### NZXT Kraken (optional)
+- **Detected automatically.** On a PC without a Kraken, set **Settings → NZXT Kraken → This PC doesn't
+  have one** and Freedom Fan stops looking for it.
+- **Control:** pump and radiator fans (the fan header on the pump), plus the liquid temperature reading.
+- **Kraken screen panel:**
+  - **Show:** the Kraken's own liquid-temperature screen, the **animated Freedom Fan logo** (its blades
+    spin faster as your radiator fans speed up), or **your own picture or GIF**.
+  - **Rotate** 0/90/180/270° and **brightness**.
+  - **On top:** draws any temperature over the logo or picture.
+- **Tested on:** Kraken (2023) / "Kraken Base", firmware 2.x. Other Z3 / 2023 / 2024 models should
+  work for cooling. Screen control currently needs the Kraken (2023).
+
+### Taskbar tray icon
+- **Shows a live temperature.** Pick which one by right-clicking the icon or in Settings.
+- **Two styles:**
+  - **Flag:** stars and stripes.
+  - **Big number:** the temperature fills the icon.
+- **Warns by colour:** the number turns gold above Idle, and the icon goes red at Max.
+- **Always sharp:** drawn at exactly the size Windows uses for your display scaling.
+- Left-click opens the control panel. Closing the window keeps Freedom Fan running in the tray (can be
+  turned off in Settings).
+
+### Control panel
+- Live temperatures plus temperature and fan-speed graphs (10 min / 1 h / 24 h), with an American-flag
+  top bar.
+- **Settings save the moment you change them** ("Saved ✓").
+- **Copy diagnostics** (Devices panel) gathers everything needed to troubleshoot, including recent errors.
+
+### Start with Windows, updates and backups
+- **Start with Windows** (Settings): Freedom Fan runs as a background service from
+  `C:\Program Files\FreedomFan`, keeps controlling fans with the window closed, restarts itself if it ever
+  crashes, and shows the tray icon at login.
+- **Updates:**
+  - **Update now** appears when a newer build is out (it checks on start and every 6 hours).
+  - **Install update from file** installs a FreedomFan.exe you downloaded yourself.
+  - Either way, your settings, fan names, calibration and learning carry over.
+- **Back up / Restore settings**: everything in one `.json` file, including which sensor each fan follows.
+- Settings are stored in `C:\ProgramData\FreedomFan\`.
+
+### Security
+- The background service runs with full system rights, so it only accepts changes from Freedom Fan's own
+  window. A secret key is kept in a file only Administrators and SYSTEM can read. Other programs can
+  read temperatures but can't change fans, settings or install anything.
+- Updates are checked against GitHub's published checksum, and anything that isn't a Freedom Fan build
+  is refused.
+
+## Command line
 ```
-FreedomFan.exe --install
+FreedomFan.exe               open the control panel (starts the fan engine if the service isn't running)
+FreedomFan.exe --install     install the background service (same as Settings → Start with Windows)
+FreedomFan.exe --uninstall   remove the service; fans go back to BIOS / Kraken control
+FreedomFan.exe --tray        start in the tray only (used at Windows login)
 ```
-This copies the exe to `C:\Program Files\Freedom Fan`, installs it as a Windows service (restarted
-automatically if it ever crashes) and opens the control panel. After that, fans stay controlled with the
-window closed, and double-clicking FreedomFan.exe just opens the control panel. Remove with `FreedomFan.exe --uninstall`.
-Settings live in `C:\ProgramData\Freedom Fan\config.json`.
 
-## How the Kraken is kept safe
-The Kraken only accepts liquid-temperature curves, so every speed Freedom Fan sends is a curve that's flat
-at the chosen speed but climbs to 100% in the last 7 °C before the liquid critical temp (default 55 °C).
-The cooler's own firmware enforces that, even if Freedom Fan crashes. "System" for the Kraken sends a
-sensible built-in curve (pump 60% → 100%, fans 30% → 100% as liquid goes 30–45 °C).
+## Building it yourself
+Every push to `main` builds FreedomFan.exe on GitHub and publishes it as a new release automatically.
+To build locally, install the .NET 8 SDK (x64) and double-click **Build FreedomFan.exe.bat**: you get
+`dist\FreedomFan.exe`.
 
-## Untested parts (please report back)
-This was written without access to a Windows machine, so the first run is the real test.
-- **Kraken protocol**: ported from liquidctl / the Linux driver for Kraken Z3 / 2023 / 2024. If your
-  Kraken shows as "unrecognised", send me the USB id from the Devices panel.
-- **Motherboard headers**: if none show up, send me your motherboard model and the name shown before
-  "· Fan Control" (the Super I/O chip).
-- Build errors: paste the first few lines of output.
+## Troubleshooting
+- **Kraken not detected / not answering:**
+  - Quit NZXT CAM completely.
+  - Then fully power off (switch the PSU off for 30 s), because the Kraken stays powered through normal restarts.
+  - If NZXT CAM can't see it either, check the Kraken's USB and SATA power cables.
+- **A motherboard fan doesn't appear:** send the output of **Copy diagnostics**.
+- **Something failed:** the error is shown where it happened and listed under *Recent errors* in
+  Copy diagnostics.
+
+Built on [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
+[HidSharp](https://www.zer7.com/software/hidsharp) and [uPlot](https://github.com/leeoniya/uPlot);
+the Kraken protocol is ported from [liquidctl](https://github.com/liquidctl/liquidctl).
