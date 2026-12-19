@@ -17,7 +17,8 @@ namespace FanPilot;
 /// </summary>
 public sealed class Updater
 {
-    const string Repo = "eacker171-sketch/FanPilot";
+    // The repo is being renamed FanPilot → FreedomFan; try the new name first, then the old one.
+    static readonly string[] Repos = { "eacker171-sketch/FreedomFan", "eacker171-sketch/FanPilot" };
     const string AssetName = "FreedomFan.exe";
     static readonly HttpClient Http = CreateClient();
 
@@ -63,7 +64,14 @@ public sealed class Updater
     {
         try
         {
-            using var resp = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+            HttpResponseMessage? resp = null;
+            foreach (var repo in Repos)
+            {
+                resp?.Dispose();
+                resp = await Http.GetAsync($"https://api.github.com/repos/{repo}/releases/latest");
+                if (resp.StatusCode != System.Net.HttpStatusCode.NotFound) break;
+            }
+            using var _ = resp!;
             if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
                 throw new InvalidOperationException("the update page isn't public (the GitHub repo is private).");
             resp.EnsureSuccessStatusCode();
