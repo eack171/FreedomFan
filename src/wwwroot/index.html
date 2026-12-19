@@ -21,8 +21,8 @@
     </div>
     <div class="spacer"></div>
     <div id="schedulePill" class="pill sched-pill" hidden title="A schedule is active (Settings → Schedules)"></div>
-    <div class="seg profile-seg" id="profileSeg" title="Quick profile: Balanced is your normal setting (schedules apply); Quiet and Cool hold until you switch back">
-      <button data-p="Quiet">Quiet</button><button data-p="Balanced">Balanced</button><button data-p="Cool">Cool</button>
+    <div class="seg profile-seg" id="profileSeg" title="Profile: Auto lets Auto do all the work (your normal setting, schedules apply). Quiet, Balanced and Cool hold until you switch back to Auto.">
+      <button data-p="Auto">Auto</button><button data-p="Quiet">Quiet</button><button data-p="Balanced">Balanced</button><button data-p="Cool">Cool</button>
     </div>
     <button class="ghost" id="openSettings" title="Settings">⚙ Settings</button>
   </header>
@@ -200,9 +200,9 @@
       </fieldset>
       <fieldset>
         <legend>Profiles</legend>
-        <label class="check"><input type="checkbox" name="profileHotkeys"> Keyboard shortcuts: Ctrl+Alt+1 Quiet, Ctrl+Alt+2 Balanced, Ctrl+Alt+3 Cool</label>
-        <p class="note">Profiles can also be switched at the top of the window and from the tray icon's menu. Quiet and Cool stay
-          on until you pick Balanced again; Balanced is your normal setting, and lets schedules take over.</p>
+        <label class="check"><input type="checkbox" name="profileHotkeys"> Keyboard shortcuts: Ctrl+Alt+0 Auto, 1 Quiet, 2 Balanced, 3 Cool</label>
+        <p class="note">Profiles can also be switched at the top of the window and from the tray icon's menu. <b>Auto</b> lets Auto do
+          all the work: your normal Quiet ↔ Cool setting, and schedules apply. Quiet, Balanced and Cool stay on until you pick Auto again.</p>
       </fieldset>
       <fieldset>
         <legend>Tray icon</legend>

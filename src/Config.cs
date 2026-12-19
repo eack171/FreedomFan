@@ -172,7 +172,7 @@ public sealed class Setpoint
 public sealed class AppConfig
 {
     /// <summary>Bumped when defaults change, so older config files can be brought up to date once.</summary>
-    public int ConfigVersion { get; set; } = 3;
+    public int ConfigVersion { get; set; } = 4;
 
     /// <summary>Written into backups only: a readable list of which sensor each fan follows.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -213,9 +213,10 @@ public sealed class AppConfig
     public List<ScheduleRule> Schedules { get; set; } = new();
     /// <summary>Optional: track each fan's speed over weeks to spot dust or a wearing fan.</summary>
     public bool HealthEnabled { get; set; }
-    /// <summary>Quick profile picked by hand: "Quiet", "Balanced" (normal: schedules decide) or "Cool".</summary>
-    public string Profile { get; set; } = "Balanced";
-    /// <summary>Optional: Ctrl+Alt+1 / 2 / 3 switch to Quiet / Balanced / Cool from anywhere.</summary>
+    /// <summary>Quick profile: "Auto" (Auto does all the work: your normal setting, and schedules apply),
+    /// or a fixed "Quiet", "Balanced" or "Cool" that holds until you switch back to Auto.</summary>
+    public string Profile { get; set; } = "Auto";
+    /// <summary>Optional: Ctrl+Alt+0 / 1 / 2 / 3 switch to Auto / Quiet / Balanced / Cool from anywhere.</summary>
     public bool ProfileHotkeys { get; set; }
     /// <summary>Optional Windows notifications (shown by the tray icon).</summary>
     public bool NotifyEnabled { get; set; }
@@ -291,6 +292,13 @@ public static class ConfigStore
                     // v3: the redesigned, more readable "Clear" tray icon becomes the default.
                     cfg.TrayStyle = "Clear";
                     cfg.ConfigVersion = 3;
+                    try { Save(cfg); } catch { }
+                }
+                if (cfg.ConfigVersion < 4)
+                {
+                    // v4: "Auto" profile added. The old "Balanced" meant "my normal setting", which is now "Auto".
+                    if (cfg.Profile == "Balanced") cfg.Profile = "Auto";
+                    cfg.ConfigVersion = 4;
                     try { Save(cfg); } catch { }
                 }
                 return cfg;

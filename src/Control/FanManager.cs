@@ -272,7 +272,7 @@ public sealed class FanManager : BackgroundService
                     case "learningenabled": _cfg.LearningEnabled = v.GetBoolean(); break;
                     case "autobalance": _cfg.AutoBalance = Math.Clamp(v.GetInt32(), 0, 100); break;
                     case "schedulesenabled": _cfg.SchedulesEnabled = v.GetBoolean(); break;
-                    case "profile": _cfg.Profile = v.GetString() is "Quiet" or "Cool" ? v.GetString()! : "Balanced"; break;
+                    case "profile": _cfg.Profile = v.GetString() is "Quiet" or "Balanced" or "Cool" ? v.GetString()! : "Auto"; break;
                     case "profilehotkeys": _cfg.ProfileHotkeys = v.GetBoolean(); break;
                     case "notifyenabled": _cfg.NotifyEnabled = v.GetBoolean(); break;
                     case "notifytemps": _cfg.NotifyTemps = v.GetBoolean(); break;
@@ -458,7 +458,9 @@ public sealed class FanManager : BackgroundService
             _cfg.SchedulesEnabled = incoming.SchedulesEnabled;
             if (incoming.Schedules != null) _cfg.Schedules = Schedules.Parse(JsonSerializer.SerializeToElement(incoming.Schedules));
             _cfg.HealthEnabled = incoming.HealthEnabled;
-            _cfg.Profile = incoming.Profile is "Quiet" or "Cool" ? incoming.Profile : "Balanced";
+            // backups from before v4: "Balanced" meant "my normal setting", which is now "Auto"
+            _cfg.Profile = incoming.ConfigVersion < 4 && incoming.Profile == "Balanced" ? "Auto"
+                : incoming.Profile is "Quiet" or "Balanced" or "Cool" ? incoming.Profile : "Auto";
             _cfg.ProfileHotkeys = incoming.ProfileHotkeys;
             _cfg.NotifyEnabled = incoming.NotifyEnabled; _cfg.NotifyTemps = incoming.NotifyTemps;
             _cfg.NotifyFanStops = incoming.NotifyFanStops; _cfg.NotifyHealth = incoming.NotifyHealth;
@@ -1110,6 +1112,7 @@ public sealed class FanManager : BackgroundService
     int EffectiveBalance => _cfg.Profile switch
     {
         "Quiet" => 10,
+        "Balanced" => 50,
         "Cool" => 90,
         _ => _activeSchedule is { } r ? Schedules.BalanceOf(r, _cfg.AutoBalance) : _cfg.AutoBalance,
     };

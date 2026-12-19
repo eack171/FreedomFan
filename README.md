@@ -140,9 +140,10 @@ when GPU fan control is on or a case fan follows a GPU temperature.
 - **Copy diagnostics** (Settings → Hardware) gathers everything needed to troubleshoot, including recent errors.
 
 ### Profiles
-- **Quiet / Balanced / Cool** at the top of the window, in the tray icon's menu, and optionally with
-  **Ctrl+Alt+1 / 2 / 3** (Settings → General). Quiet and Cool stay on until you switch back; Balanced is
-  your normal Quiet ↔ Cool setting and lets schedules take over.
+- **Auto / Quiet / Balanced / Cool** at the top of the window, in the tray icon's menu, and optionally with
+  **Ctrl+Alt+0 / 1 / 2 / 3** (Settings → General).
+  - **Auto** (default) lets Auto do all the work: your normal Quiet ↔ Cool setting, and schedules apply.
+  - **Quiet**, **Balanced** and **Cool** are fixed and stay on until you switch back to Auto.
 
 ### Custom fan curves
 - A fourth mode on each card, **Curve**: draw your own temperature → speed curve. Drag points,
@@ -165,10 +166,10 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   included) and takes control again, since both can come back reset.
 
 ### Schedules (optional, Settings → Schedules)
-- Off until you turn on **Use schedules**. A Quiet or Cool profile picked by hand takes priority over a
+- Off until you turn on **Use schedules**. A Quiet, Balanced or Cool profile picked by hand takes priority over a
   schedule's cooling choice (its fan limit and screen dimming still apply). Add as many as you like, each with a name, days, and a start
   and end time (an end earlier than the start runs past midnight, e.g. 23:00–07:00).
-- While a schedule is active, Auto runs **Quiet**, **Balanced** (your normal setting), **Cool**, or a
+- While a schedule is active, Auto runs **Quiet**, **Normal** (your usual setting), **Cool**, or a
   **Custom** Quiet ↔ Cool balance. Optionally it can also **limit case fans** to a top speed (the pump is
   never limited) and **dim the Kraken screen**.
 - The top bar shows which schedule is active. Safety always wins: a schedule never stops fans speeding up

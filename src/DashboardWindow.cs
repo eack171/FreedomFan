@@ -71,7 +71,7 @@ public static class DashboardWindow
         bool _goldTheme;
         readonly Dictionary<string, (float Idle, float Max)> _setpoints = new();
         DateTime _cfgAt = DateTime.MinValue, _updAt = DateTime.MinValue;
-        string _profile = "Balanced";
+        string _profile = "Auto";
         bool _hotkeysWanted;
         long _lastNotice = -1;
         HotkeyWindow? _hotkeys;
@@ -118,10 +118,10 @@ public static class DashboardWindow
                 m.Items.Add(new ToolStripMenuItem($"Update available: {_updateTag} (open to install)", null, (_, _) => ShowWindow()));
 
             var prof = new ToolStripMenuItem("Profile");
-            foreach (var (p, label) in new[] { ("Quiet", "Quiet"), ("Balanced", "Balanced (normal)"), ("Cool", "Cool") })
+            foreach (var (p, label, key) in new[] { ("Auto", "Auto (let Auto do all the work)", 0), ("Quiet", "Quiet", 1), ("Balanced", "Balanced", 2), ("Cool", "Cool", 3) })
             {
                 var name = p;
-                prof.DropDownItems.Add(new ToolStripMenuItem(label + (_hotkeysWanted ? $"\tCtrl+Alt+{(name == "Quiet" ? 1 : name == "Balanced" ? 2 : 3)}" : ""),
+                prof.DropDownItems.Add(new ToolStripMenuItem(label + (_hotkeysWanted ? $"\tCtrl+Alt+{key}" : ""),
                     null, async (_, _) => await SetProfile(name)) { Checked = _profile == name });
             }
             m.Items.Add(prof);
@@ -158,7 +158,8 @@ public static class DashboardWindow
                 _tray.ShowBalloonTip(2500, $"Profile: {name}",
                     name == "Quiet" ? "Fans run quieter; temperatures can sit a little higher."
                     : name == "Cool" ? "Fans keep everything as cool as they can."
-                    : "Back to your normal setting (schedules apply again).", ToolTipIcon.None);
+                    : name == "Balanced" ? "A middle ground between quiet and cool."
+                    : "Auto does all the work: your normal setting, and schedules apply.", ToolTipIcon.None);
             }
             catch (Exception ex) { _tray.ShowBalloonTip(3000, "Couldn't change the profile", ex.Message, ToolTipIcon.Warning); }
         }
@@ -167,8 +168,10 @@ public static class DashboardWindow
         {
             if (_hotkeysWanted && _hotkeys == null)
             {
-                _hotkeys = new HotkeyWindow(id => _ = SetProfile(id switch { 1 => "Quiet", 3 => "Cool", _ => "Balanced" }));
-                var failed = new[] { 1, 2, 3 }.Where(i => !_hotkeys.Register(i, 0x31 + i - 1)).ToList();
+                _hotkeys = new HotkeyWindow(id => _ = SetProfile(id switch { 1 => "Quiet", 2 => "Balanced", 3 => "Cool", _ => "Auto" }));
+                // ids 1–3 = Ctrl+Alt+1–3; id 10 = Ctrl+Alt+0 (hotkey ids must be non-zero)
+                var failed = new[] { 1, 2, 3 }.Where(i => !_hotkeys.Register(i, 0x30 + i)).ToList();
+                if (!_hotkeys.Register(10, 0x30)) failed.Insert(0, 0);
                 if (failed.Count > 0)
                     _tray.ShowBalloonTip(4000, "Some profile hotkeys are taken",
                         "Another program already uses " + string.Join(", ", failed.Select(i => $"Ctrl+Alt+{i}")) + ".", ToolTipIcon.Warning);
@@ -225,7 +228,7 @@ public static class DashboardWindow
                     _minimizeToTray = !Has(r, "minimizeToTray", out var mt) || mt.ValueKind != JsonValueKind.False;
                     _trayStyle = Str(r, "trayStyle") ?? "Flag";
                     _goldTheme = Has(r, "theme", out var th) && Str(th, "preset") == "gold";
-                    _profile = Str(r, "profile") ?? "Balanced";
+                    _profile = Str(r, "profile") ?? "Auto";
                     _hotkeysWanted = Has(r, "profileHotkeys", out var hk) && hk.ValueKind == JsonValueKind.True;
                     ApplyHotkeys();
                     _setpoints.Clear();

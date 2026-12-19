@@ -157,7 +157,7 @@ function render(s) {
   renderLearning(s);
   updateKrakenTab(s);
   updateHealthTab(s);
-  for (const b of $("#profileSeg").children) b.classList.toggle("on", b.dataset.p === (s.profile || "Balanced"));
+  for (const b of $("#profileSeg").children) b.classList.toggle("on", b.dataset.p === (s.profile || "Auto"));
   const sp = $("#schedulePill");
   sp.hidden = !s.activeSchedule;
   if (s.activeSchedule) sp.textContent = "🕑 " + s.activeSchedule;
@@ -683,7 +683,7 @@ $("#healthClear").onclick = async () => {
 // ---------- Schedules (optional) ----------
 let schedules = [];
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const PROFILE_NOTES = { Quiet: "Lets temperatures run warmer for less noise", Balanced: "Your normal Quiet ↔ Cool setting", Cool: "Keeps everything as cool as it can", Custom: "Pick your own Quiet ↔ Cool balance" };
+const PROFILE_NOTES = { Quiet: "Lets temperatures run warmer for less noise", Balanced: "Your usual Quiet ↔ Cool setting", Cool: "Keeps everything as cool as it can", Custom: "Pick your own Quiet ↔ Cool balance" };
 function renderSchedules() {
   const on = $('[name="schedulesEnabled"]').checked;
   $("#schedArea").classList.toggle("off", !on);
@@ -699,7 +699,7 @@ function renderSchedules() {
       <div class="sc-row"><span>From</span><input type="time" data-k="start" value="${esc(r.start)}"><span>to</span><input type="time" data-k="end" value="${esc(r.end)}">
         <span class="note">${r.end <= r.start ? "(ends the next morning)" : ""}</span></div>
       <div class="sc-row"><span>Cooling</span>
-        <select data-k="profile">${["Quiet", "Balanced", "Cool", "Custom"].map(p => `<option ${r.profile === p ? "selected" : ""}>${p}</option>`).join("")}</select>
+        <select data-k="profile">${["Quiet", "Balanced", "Cool", "Custom"].map(p => `<option value="${p}" ${r.profile === p ? "selected" : ""}>${p === "Balanced" ? "Normal" : p}</option>`).join("")}</select>
         ${r.profile === "Custom" ? `<span class="note">Quiet</span><input type="range" data-k="balance" min="0" max="100" step="5" value="${r.balance ?? 40}"><span class="note">Cool</span>` : `<span class="note">${PROFILE_NOTES[r.profile] || ""}</span>`}</div>
       <div class="sc-row"><label class="check"><input type="checkbox" data-opt="maxSpeed" ${r.maxSpeed != null ? "checked" : ""}> Limit case fans to</label>
         <input type="number" data-k="maxSpeed" min="20" max="100" step="5" value="${r.maxSpeed ?? 60}" ${r.maxSpeed == null ? "disabled" : ""}><span class="note">%</span></div>
