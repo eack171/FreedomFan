@@ -438,6 +438,9 @@ function showUpdate(u) {
   else if (u.currentBuild !== pageBuild) { location.reload(); return; }   // new version is running
   $("#versionNote").textContent = `You have ${u.current}.` +
     (u.error ? " " + u.error : u.available ? ` ${u.latest} is available.` : u.checkedAt ? " You're up to date." : "");
+  const us = $("#updateNowSettings");
+  us.hidden = !(u.available && !u.busy);
+  us.textContent = u.latest ? `Update to ${u.latest}` : "Update now";
   const bar = $("#updateBar");
   bar.hidden = !(u.available || u.busy || (applying && u.error));
   $("#updateText").textContent = u.busy ? (u.status || "Updating…")
@@ -454,6 +457,7 @@ $("#updateNow").onclick = async () => {
   $("#updateNow").hidden = true; $("#updateText").textContent = "Starting update…";
   await send("POST", "/api/update/apply").catch(console.error);
 };
+$("#updateNowSettings").onclick = () => { dlg.close("cancel"); $("#updateNow").click(); };
 $("#checkNow").onclick = async () => {
   $("#versionNote").textContent = "Checking…";
   try {
