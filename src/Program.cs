@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting.WindowsServices;
 //   FreedomFan.exe               run now; the control panel opens in Freedom Fan's own window
 //   FreedomFan.exe --install     install as a Windows service that starts with Windows
 //   FreedomFan.exe --uninstall   remove the service
+//   FreedomFan.exe --tray        start in the taskbar tray only (used at Windows login)
 
 const int Port = 8737;
 var url = $"http://127.0.0.1:{Port}";
@@ -30,15 +31,27 @@ if (fromIdx >= 0 && fromIdx + 1 < args.Length && int.TryParse(args[fromIdx + 1],
 }
 Updater.CleanUp();
 
-// Already running (e.g. the service is installed)? Just open the window instead of starting a second copy.
+bool trayOnly = args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
+Mutex? uiMutex = null;
 if (!WindowsServiceHelpers.IsWindowsService())
 {
+    // One window/tray per user session: a second launch just brings the existing window up.
+    uiMutex = new Mutex(true, @"Local\FreedomFan.UI", out bool first);
+    if (!first)
+    {
+        if (!trayOnly)
+            try { EventWaitHandle.OpenExisting(DashboardWindow.ShowEventName).Set(); } catch { }
+        return;
+    }
+
+    // The background service is already running the fans: be its window + tray icon.
     try
     {
         using var probe = new System.Net.Sockets.TcpClient();
         if (probe.ConnectAsync("127.0.0.1", Port).Wait(300) && probe.Connected)
         {
-            DashboardWindow.Run(url);
+            DashboardWindow.Run(url, startHidden: trayOnly, ownsEngine: false);
+            GC.KeepAlive(uiMutex);
             return;
         }
     }
@@ -98,6 +111,9 @@ api.MapPut("/channel", (FanManager m, ChannelPatch p) => m.PatchChannel(p) ? Res
 api.MapPost("/calibrate", (FanManager m, string? id) => Results.Ok(new { queued = m.StartCalibration(string.IsNullOrEmpty(id) ? null : id) }));
 api.MapPost("/calibrate/cancel", (FanManager m) => { m.CancelCalibration(); return Results.NoContent(); });
 api.MapGet("/diagnostics", (FanManager m) => Results.Text(m.Diagnostics()));
+api.MapPut("/sensor", (FanManager m, SensorRename r) => { m.RenameSensor(r.Id, r.Name); return Results.NoContent(); });
+api.MapPut("/tray", (FanManager m, TrayChoice r) => { m.SetTraySensor(r.SensorId); return Results.NoContent(); });
+
 // In-app updates.
 api.MapGet("/update", (Updater u) => Results.Ok(u.Info()));
 api.MapPost("/update/check", async (Updater u) => { await u.CheckAsync(); return Results.Ok(u.Info()); });
@@ -210,8 +226,11 @@ else
         DashboardWindow.Message("Freedom Fan couldn't start: " + ex.Message, error: true);
         return;
     }
-    DashboardWindow.Run(url);
+    DashboardWindow.Run(url, startHidden: trayOnly, ownsEngine: true);
     app.StopAsync().GetAwaiter().GetResult();
+    GC.KeepAlive(uiMutex);
 }
 
 record AutoStartRequest(bool Enabled);
+record SensorRename(string Id, string? Name);
+record TrayChoice(string? SensorId);

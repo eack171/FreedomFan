@@ -10,6 +10,7 @@ public static class ServiceInstaller
     static readonly string InstallDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FreedomFan");
     static readonly string InstalledExe = Path.Combine(InstallDir, "FreedomFan.exe");
+    public static string InstalledExePath => InstalledExe;
 
     public static int Run(string[] args)
     {
@@ -22,6 +23,7 @@ public static class ServiceInstaller
             if (uninstall)
             {
                 Sc($"delete {Name}");
+                TrayTask.Remove();
                 try { Directory.Delete(InstallDir, recursive: true); } catch { }
                 DashboardWindow.Message($"Freedom Fan removed. Fans are back under BIOS / Kraken control.\n\nYour settings are kept in {ConfigStore.Dir}.");
                 return 0;
@@ -41,6 +43,7 @@ public static class ServiceInstaller
                 Sc($"failure {Name} reset= 60 actions= restart/2000/restart/5000/restart/10000");
             }
             Sc($"start {Name}");
+            try { TrayTask.Set(true); } catch { }
 
             DashboardWindow.Message("Freedom Fan is installed and running in the background. It starts with Windows.\n\n" +
                                     "Double-click FreedomFan.exe any time to open the control panel.");

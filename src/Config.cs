@@ -85,6 +85,15 @@ public sealed class AppConfig
     /// <summary>Kraken models we haven't verified are read-only unless this is turned on.</summary>
     public bool AllowUnknownKraken { get; set; } = false;
 
+    /// <summary>Your own names for temperature sensors (sensor id → name).</summary>
+    public Dictionary<string, string> SensorNames { get; set; } = new();
+
+    /// <summary>Which sensor the taskbar tray icon shows. Null = the CPU.</summary>
+    public string? TraySensorId { get; set; }
+
+    /// <summary>Closing the window leaves Freedom Fan running in the tray.</summary>
+    public bool MinimizeToTray { get; set; } = true;
+
     /// <summary>Look for a new Freedom Fan build on start and every 6 hours.</summary>
     public bool AutoCheckUpdates { get; set; } = true;
 

@@ -4,7 +4,7 @@ using FanPilot.Hardware;
 
 namespace FanPilot.Control;
 
-public sealed record SensorDto(string Id, string Name, string Kind, float? Value);
+public sealed record SensorDto(string Id, string Name, string DefaultName, string Kind, float? Value);
 public sealed record ChannelDto(
     string Id, string Name, string Mode, bool Controllable, bool IsPump,
     float? Duty, int? Rpm, float ManualPercent, string? SourceSensorId, string? EffectiveSource,
@@ -98,6 +98,8 @@ public sealed class FanManager : BackgroundService
             _cfg.HysteresisC = Math.Clamp(s.HysteresisC, 0, 10);
             _cfg.AllowUnknownKraken = s.AllowUnknownKraken;
             _cfg.AutoCheckUpdates = s.AutoCheckUpdates;
+            _cfg.MinimizeToTray = s.MinimizeToTray;
+            if (s.TraySensorId != null) _cfg.TraySensorId = s.TraySensorId == "" ? null : s.TraySensorId;
             ConfigStore.Save(_cfg);
         }
     }
@@ -151,10 +153,27 @@ public sealed class FanManager : BackgroundService
         lock (_lock)
         {
             foreach (var (id, c) in incoming.Channels)
-                _cfg.Channels[id] = c;          // fans not present on this PC are kept but simply unused
+                _cfg.Channels[id] = c;
+            foreach (var (id, n) in incoming.SensorNames ?? new())
+                _cfg.SensorNames[id] = n;          // fans not present on this PC are kept but simply unused
             foreach (var r in _rt.Values) { r.AutoTarget = -1; }
             ConfigStore.Save(_cfg);
         }
+    }
+
+    public void RenameSensor(string id, string? name)
+    {
+        lock (_lock)
+        {
+            if (string.IsNullOrWhiteSpace(name)) _cfg.SensorNames.Remove(id);
+            else _cfg.SensorNames[id] = name.Trim()[..Math.Min(name.Trim().Length, 40)];
+            ConfigStore.Save(_cfg);
+        }
+    }
+
+    public void SetTraySensor(string? id)
+    {
+        lock (_lock) { _cfg.TraySensorId = string.IsNullOrEmpty(id) ? null : id; ConfigStore.Save(_cfg); }
     }
 
     public bool PatchChannel(ChannelPatch p)
@@ -294,7 +313,7 @@ public sealed class FanManager : BackgroundService
             if (s.ValueC is not float v) continue;
             if (s.Kind == SensorKind.Other) continue;
             float limit = SetpointFor(s.Kind).MaxC + _cfg.EmergencyMarginC;
-            if (v >= limit) { critical = true; alerts.Add($"{s.Name} at {v:0.0} °C, {_cfg.EmergencyMarginC:0} °C over its Max setpoint: all fans forced to 100%."); }
+            if (v >= limit) { critical = true; alerts.Add($"{SensorName(s)} at {v:0.0} °C, {_cfg.EmergencyMarginC:0} °C over its Max setpoint: all fans forced to 100%."); }
         }
 
         bool pumpStalled = false;
@@ -395,9 +414,11 @@ public sealed class FanManager : BackgroundService
         History.Add(t, hist);
 
         State = new StateDto(t,
-            sensors.Select(s => new SensorDto(s.Id, s.Name, s.Kind.ToString(), s.ValueC)).ToList(),
+            sensors.Select(s => new SensorDto(s.Id, SensorName(s), s.Name, s.Kind.ToString(), s.ValueC)).ToList(),
             chDtos, alerts.Distinct().ToList(), devices, safety, _cal != null || _calQueue.Count > 0);
     }
+
+    string SensorName(ITempSensor s) => _cfg.SensorNames.TryGetValue(s.Id, out var n) ? n : s.Name;
 
     string Name(IFanChannel ch) => _cfg.Channels.TryGetValue(ch.Id, out var c) && c.Name != null ? c.Name : ch.DefaultName;
 

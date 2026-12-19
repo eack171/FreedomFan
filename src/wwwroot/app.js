@@ -115,7 +115,7 @@ function createCard(c) {
   const el = document.createElement("div");
   el.className = "fan";
   el.innerHTML = `
-    <div class="fan-top"><div class="fan-name" title="Click to rename"></div>${c.isPump ? '<span class="tag">pump</span>' : ""}</div>
+    <div class="fan-top"><div class="fan-name" title="Click to rename"></div><button class="renameBtn" title="Rename">✎</button>${c.isPump ? '<span class="tag">pump</span>' : ""}</div>
     <div class="fan-nums"><div><b class="rpm"></b><span>RPM</span></div><div><b class="duty"></b><span>%</span></div></div>
     <div class="seg mode"><button data-mode="Auto">Auto</button><button data-mode="Manual">Manual</button><button data-mode="System">System</button></div>
     <div class="row manualRow"><label>Speed</label><input type="range" class="manual" min="0" max="100" step="1"><span class="manualVal"></span></div>
@@ -143,6 +143,7 @@ function createCard(c) {
   $(".calBtn", el).onclick = () => send("POST", "/api/calibrate?id=" + encodeURIComponent(c.id)).catch(console.error);
 
   const name = $(".fan-name", el);
+  $(".renameBtn", el).onclick = () => name.onclick();
   name.onclick = () => {
     if (card.editingName) return;
     card.editingName = true;
@@ -229,17 +230,28 @@ $("#copyDiag").onclick = async () => {
 
 const dlg = $("#settings"), form = $("#settingsForm");
 let lastCfg = null;
-const getPath = (o, p) => p.split(".").reduce((a, k) => a?.[k], o);
+const pick = (o, k) => o == null ? undefined : (k in o ? o[k] : o[Object.keys(o).find(x => x.toLowerCase() === k.toLowerCase())]);
+const getPath = (o, p) => p.split(".").reduce((a, k) => pick(a, k), o);
 $("#openSettings").onclick = async () => {
   const cfg = await (await fetch("/api/config")).json();
   lastCfg = cfg;
   form.querySelectorAll("[data-sp]").forEach(el => el.value = getPath(cfg, el.dataset.sp));
   $("#marginNote").textContent = cfg.emergencyMarginC;
+  const sensors = state?.sensors || [];
+  const ordered = [...sensors].sort((a, b) => (a.kind === "Other") - (b.kind === "Other"));
+  $("#traySelect").innerHTML = `<option value="">CPU (default)</option>` +
+    ordered.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
+  $("#traySelect").value = cfg.traySensorId ?? cfg.TraySensorId ?? "";
+  $("#sensorNames").innerHTML = ordered.map(x =>
+    `<label><span>${esc(x.defaultName)}</span><input data-sensor="${esc(x.id)}" value="${x.name !== x.defaultName ? esc(x.name) : ""}" placeholder="${esc(x.defaultName)}"></label>`).join("");
+  $("#sensorNames").querySelectorAll("input").forEach(inp => inp.onchange = () =>
+    send("PUT", "/api/sensor", { id: inp.dataset.sensor, name: inp.value }).catch(console.error));
   try { $("#autoStart").checked = (await (await fetch("/api/autostart")).json()).enabled; } catch { }
   $("#autoStart").dataset.was = $("#autoStart").checked;
   for (const el of form.elements) {
     if (!el.name) continue;
-    if (el.type === "checkbox") el.checked = !!cfg[el.name]; else el.value = cfg[el.name];
+    if (el.id === "traySelect") continue;
+    if (el.type === "checkbox") el.checked = !!pick(cfg, el.name); else el.value = pick(cfg, el.name) ?? "";
   }
   dlg.showModal();
 };
@@ -248,19 +260,21 @@ dlg.addEventListener("close", async () => {
   const body = { ...lastCfg };
   for (const el of form.elements) {
     if (!el.name) continue;
-    body[el.name] = el.type === "checkbox" ? el.checked : +el.value;
+    body[el.name] = el.type === "checkbox" ? el.checked : el.tagName === "SELECT" ? el.value : +el.value;
   }
   form.querySelectorAll("[data-sp]").forEach(el => {
     const [k, f] = el.dataset.sp.split(".");
     body[k] = { ...body[k], [f]: +el.value };
   });
   await send("PUT", "/api/settings", body).catch(err => alert("Couldn't save: " + err.message));
+  window.chrome?.webview?.postMessage({ type: "settingsChanged" });
   const auto = $("#autoStart").checked;
   if (String(auto) !== $("#autoStart").dataset.was) {
     try {
       const r = await fetch("/api/autostart", { method: "PUT", headers: { "Content-Type": "application/json", "X-FanPilot": "1" }, body: JSON.stringify({ enabled: auto }) });
       if (!r.ok) throw new Error((await r.json()).detail || r.status);
       const res = await r.json();
+      window.chrome?.webview?.postMessage({ type: "autostart", enabled: auto });
       alert(auto
         ? "Freedom Fan will now start with Windows." + (res.handover ? " It's switching to background mode; the panel reconnects in a few seconds." : "")
         : "Freedom Fan won't start with Windows anymore. It keeps running until you shut down.");
