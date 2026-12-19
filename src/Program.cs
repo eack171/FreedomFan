@@ -76,6 +76,7 @@ builder.Services.AddSingleton<Updater>();
 builder.Services.AddSingleton<ScreenController>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ScreenController>());
 builder.Services.AddHostedService<UpdateChecker>();
+builder.Services.AddSingleton<HealthTracker>();
 builder.Services.AddSingleton<FanManager>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FanManager>());
 builder.Services.ConfigureHttpJsonOptions(o =>
@@ -206,6 +207,17 @@ api.MapGet("/screen/preview.png", (ScreenController sc) =>
 
 // In-app updates.
 api.MapGet("/update", (Updater u) => Results.Ok(u.Info()));
+
+// Fan health (optional).
+api.MapGet("/health", (FanManager m) =>
+{
+    var st = m.State;
+    var fans = (st?.Channels ?? new()).Where(c => !c.Hidden)
+        .Select(c => new { c.Id, c.Name, c.IsPump, health = m.Health.Report(c.Id, c.IsPump) }).ToList();
+    return Results.Ok(new { enabled = st?.HealthEnabled ?? false, fans });
+});
+api.MapPost("/health/reset", (FanManager m, string id) => { m.Health.ResetBaseline(id); return Results.NoContent(); });
+api.MapPost("/health/clear", (FanManager m) => { m.Health.Clear(); return Results.NoContent(); });
 // The control panel calls this when it opens, so a new version shows up right away.
 api.MapPost("/update/nudge", () => { UpdateChecker.Nudge(); return Results.NoContent(); });
 api.MapPost("/update/whatsnew/seen", (Updater u) => { u.WhatsNewSeen(); return Results.NoContent(); });

@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="vendor/uPlot.min.css">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-header="stars">
   <header>
     <div class="canton">
       <div class="brand"><img src="icon.png" alt="" width="26" height="26"><span class="brand-text"><span class="bt-1">Freedom</span> <span id="fanEgg" class="bt-2">Fan</span></span></div>
@@ -20,10 +20,8 @@
       <div class="years"><b>1776 – 2026</b><span>America's 250th</span></div>
     </div>
     <div class="spacer"></div>
-    <button class="ghost" id="calAll" title="Measure every fan's RPM range and lowest safe speed (about a minute per fan)">Calibrate all</button>
-    <button class="ghost" id="calCancel" hidden>Stop calibrating</button>
-    <button class="ghost" data-all="System" title="Hand every fan back to the BIOS / Kraken firmware">All → System</button>
-    <button class="ghost" id="openSettings">Settings</button>
+    <div id="schedulePill" class="pill sched-pill" hidden title="A schedule is active (Settings → Schedules)"></div>
+    <button class="ghost" id="openSettings" title="Settings">⚙ Settings</button>
   </header>
 
   <div id="updateBar" class="update-bar" hidden>
@@ -42,12 +40,18 @@
         <button data-tab="fans" class="on">Fans</button>
         <button data-tab="graphs">Graphs</button>
         <button data-tab="kraken" id="krakenTab" title="">Kraken</button>
+        <button data-tab="health" id="healthTab" hidden>Health</button>
       </nav>
     </div>
 
     <div class="tab-page" data-page="fans">
     <section>
-      <div class="section-head"><h2 class="section-title">Fans</h2><button class="linkish" id="toggleUnused" hidden></button></div>
+      <div class="section-head"><h2 class="section-title">Fans</h2><button class="linkish" id="toggleUnused" hidden></button>
+        <div class="spacer"></div>
+        <button class="ghost small" id="calAll" title="Measure every fan's RPM range and lowest safe speed (about a minute per fan)">Calibrate all</button>
+        <button class="ghost small" id="calCancel" hidden>Stop calibrating</button>
+        <button class="ghost small" data-all="System" title="Hand every fan back to the BIOS / Kraken firmware">All → System</button>
+      </div>
       <div id="fans" class="fans"></div>
     </section>
 
@@ -63,10 +67,6 @@
         Fans use the setpoint curve until they've learned enough, then run at the quietest speed that holds your target.</p>
     </section>
 
-    <section class="panel">
-      <div class="panel-head"><h2>Devices</h2><div class="spacer"></div><button class="ghost" id="copyDiag">Copy diagnostics</button></div>
-      <div id="devices" class="devices"></div>
-    </section>
     </div>
 
     <div class="tab-page" data-page="graphs" hidden>
@@ -139,6 +139,15 @@
       </div>
     </section>
     </div>
+
+    <div class="tab-page" data-page="health" hidden>
+    <section class="panel">
+      <div class="panel-head"><h2>Fan health</h2><span class="note" id="healthNote"></span></div>
+      <p class="note">Freedom Fan compares each fan's speed with what was normal for it when tracking started. A fan that slowly
+        gets slower at the same setting usually needs dusting (or is wearing out). It takes about a week to learn what's normal.</p>
+      <div id="healthList" class="health-list"></div>
+    </section>
+    </div>
   </main>
 
   <div id="egg" class="egg" hidden>
@@ -162,9 +171,37 @@
     <div class="actions"><button id="whatsNewOk">Got it</button></div>
   </dialog>
 
-  <dialog id="settings">
+  <dialog id="settings" class="settings-dlg">
     <form method="dialog" id="settingsForm">
-      <div class="dlg-head"><h2>Settings</h2><span id="saveStatus" class="note"></span></div>
+      <div class="dlg-head"><h2>Settings</h2><span id="saveStatus" class="note"></span><div class="spacer"></div>
+        <button value="done" id="settingsDone">Done</button></div>
+      <div class="set-body">
+        <nav class="set-nav" id="setNav">
+          <button type="button" data-set="general" class="on">General</button>
+          <button type="button" data-set="cooling">Cooling</button>
+          <button type="button" data-set="schedules">Schedules</button>
+          <button type="button" data-set="health">Fan health</button>
+          <button type="button" data-set="appearance">Appearance</button>
+          <button type="button" data-set="sensors">Sensor names</button>
+          <button type="button" data-set="hardware">Hardware</button>
+          <button type="button" data-set="updates">Updates &amp; backup</button>
+        </nav>
+        <div class="set-pages">
+
+      <section class="set-page" data-set="general">
+      <fieldset>
+        <legend>Windows</legend>
+        <label class="check"><input type="checkbox" id="autoStart"> Start with Windows (keeps controlling fans with this window closed)</label>
+        <label class="check"><input type="checkbox" name="minimizeToTray"> Closing the window keeps Freedom Fan in the tray</label>
+      </fieldset>
+      <fieldset>
+        <legend>Tray icon</legend>
+        <label>Shows <select name="traySensorId" id="traySelect"></select></label>
+        <label>Style <select name="trayStyle"><option value="Clear">Clear (most readable)</option><option value="Flag">Flag (stars and stripes)</option></select></label>
+      </fieldset>
+      </section>
+
+      <section class="set-page" data-set="cooling" hidden>
       <fieldset class="setpoints">
         <legend>Auto setpoints</legend>
         <div class="sp-head"><span></span><span>Idle (°C)</span><span>Max (°C)</span></div>
@@ -176,6 +213,48 @@
           Safety still applies: a CPU or liquid sensor <span id="marginNote">5</span> °C above its Max forces every fan to 100%.
           GPU fans are left to AMD's driver; the GPU row only appears when a case fan follows a GPU temperature.</p>
       </fieldset>
+      <fieldset>
+        <legend>Auto mode</legend>
+        <label class="check"><input type="checkbox" name="learningEnabled"> Learn from my PC (otherwise Auto uses the setpoint curve only)</label>
+        <label>Quiet ↔ Cool <input type="range" name="autoBalance" min="0" max="100" step="5" style="flex:0 1 220px"></label>
+        <p class="note">Quiet lets temperatures sit closer to Max; Cool aims for your Idle temperatures.</p>
+      </fieldset>
+      <details class="advanced">
+        <summary>Advanced</summary>
+        <fieldset>
+        <legend>Smoothness</legend>
+        <label>Ramp up (%/s) <input type="number" name="rampUpPerSec" min="1" max="100" step="1"></label>
+        <label>Ramp down (%/s) <input type="number" name="rampDownPerSec" min="0.5" max="100" step="0.5"></label>
+        <label>Hysteresis (°C) <input type="number" name="hysteresisC" min="0" max="10" step="0.5"></label>
+        <label>Update every (ms) <input type="number" name="pollMs" min="500" max="5000" step="100"></label>
+      </fieldset>
+      </details>
+      </section>
+
+      <section class="set-page" data-set="schedules" hidden>
+      <fieldset>
+        <legend>Schedules</legend>
+        <label class="check"><input type="checkbox" name="schedulesEnabled"> Use schedules</label>
+        <p class="note">Change how Auto behaves at set times, for example quiet overnight. Safety rules always win:
+          a schedule never stops fans speeding up when something gets too hot.</p>
+      </fieldset>
+      <div id="schedArea">
+        <div id="schedList" class="sched-list"></div>
+        <button type="button" class="ghost small" id="schedAdd">+ Add schedule</button>
+      </div>
+      </section>
+
+      <section class="set-page" data-set="health" hidden>
+      <fieldset>
+        <legend>Fan health</legend>
+        <label class="check"><input type="checkbox" name="healthEnabled"> Track fan health (adds a Health tab)</label>
+        <p class="note">Records each fan's speed at steady settings, how long it runs, and any unexpected stops, then warns when a fan
+          gets slower over the weeks (usually dust). It uses almost no CPU, and the history stays on this PC.</p>
+        <div class="btn-row"><button type="button" class="ghost small" id="healthClear">Clear health history</button></div>
+      </fieldset>
+      </section>
+
+      <section class="set-page" data-set="appearance" hidden>
       <fieldset>
         <legend>Appearance</legend>
         <label>Theme <select id="themePreset"></select></label>
@@ -191,37 +270,34 @@
         </div>
         <p class="note" id="themeLockNote"></p>
       </fieldset>
-      <fieldset>
-        <legend>Auto mode</legend>
-        <label class="check"><input type="checkbox" name="learningEnabled"> Learn from my PC (otherwise Auto uses the setpoint curve only)</label>
-        <label>Quiet ↔ Cool <input type="range" name="autoBalance" min="0" max="100" step="5" style="flex:0 1 220px"></label>
-        <p class="note">Quiet lets temperatures sit closer to Max; Cool aims for your Idle temperatures.</p>
-      </fieldset>
-      <fieldset>
-        <legend>Smoothness</legend>
-        <label>Ramp up (%/s) <input type="number" name="rampUpPerSec" min="1" max="100" step="1"></label>
-        <label>Ramp down (%/s) <input type="number" name="rampDownPerSec" min="0.5" max="100" step="0.5"></label>
-        <label>Hysteresis (°C) <input type="number" name="hysteresisC" min="0" max="10" step="0.5"></label>
-      </fieldset>
-      <fieldset>
-        <legend>General</legend>
-        <label class="check"><input type="checkbox" name="gpuFanControl"> Control GPU fans too (advanced)</label>
-        <p class="note">Off: your graphics driver (AMD Software / NVIDIA) keeps the GPU fans. On: they appear as fan cards, and a GPU
-          over its Max + 5 °C forces fans to 100%. Not every card allows it; Devices will say if yours doesn't.
-          Turn off any custom fan tuning in AMD Software first, or the two will fight.</p>
-        <label>NZXT Kraken <select name="krakenMode"><option value="Auto">Detect automatically</option><option value="Off">This PC doesn't have one</option></select></label>
-        <label>Tray icon shows <select name="traySensorId" id="traySelect"></select></label>
-        <label>Tray icon style <select name="trayStyle"><option value="Clear">Clear (most readable)</option><option value="Flag">Flag (stars and stripes)</option></select></label>
-        <label class="check"><input type="checkbox" name="minimizeToTray"> Closing the window keeps Freedom Fan in the tray</label>
-        <label class="check"><input type="checkbox" id="autoStart"> Start with Windows (keeps controlling fans with this window closed)</label>
-        <label>Update every (ms) <input type="number" name="pollMs" min="500" max="5000" step="100"></label>
-        <label class="check"><input type="checkbox" name="allowUnknownKraken"> Allow controlling an unrecognised Kraken (restart needed)</label>
-      </fieldset>
+      </section>
+
+      <section class="set-page" data-set="sensors" hidden>
       <fieldset>
         <legend>Sensor names</legend>
         <div id="sensorNames" class="names"></div>
         <p class="note">Leave a box empty to use the original name. Fans are renamed with the ✎ on their card.</p>
       </fieldset>
+      </section>
+
+      <section class="set-page" data-set="hardware" hidden>
+      <fieldset>
+        <legend>Hardware</legend>
+        <label>NZXT Kraken <select name="krakenMode"><option value="Auto">Detect automatically</option><option value="Off">This PC doesn't have one</option></select></label>
+        <label class="check"><input type="checkbox" name="gpuFanControl"> Control GPU fans too (advanced)</label>
+        <p class="note">Off: your graphics driver (AMD Software / NVIDIA) keeps the GPU fans. On: they appear as fan cards, and a GPU
+          over its Max + 5 °C forces fans to 100%. Not every card allows it; Devices below will say if yours doesn't.
+          Turn off any custom fan tuning in AMD Software first, or the two will fight.</p>
+        <label class="check"><input type="checkbox" name="allowUnknownKraken"> Allow controlling an unrecognised Kraken (restart needed)</label>
+      </fieldset>
+      <fieldset>
+        <legend>Devices</legend>
+        <div id="devices" class="devices"></div>
+        <div class="btn-row"><button type="button" class="ghost small" id="copyDiag">Copy diagnostics</button></div>
+      </fieldset>
+      </section>
+
+      <section class="set-page" data-set="updates" hidden>
       <fieldset>
         <legend>Updates and backup</legend>
         <div class="row update-row"><span class="note" id="versionNote"></span>
@@ -240,8 +316,9 @@
       <p class="note about">Freedom Fan by Eack171 ·
         <a href="https://github.com/eacker171-sketch/FreedomFan" data-external>Freedom Fan on GitHub</a> ·
         <a href="https://github.com/eacker171-sketch/FreedomFan/releases" data-external>All releases and changes</a></p>
-      <div class="actions">
-        <button value="done" id="settingsDone">Done</button>
+      </section>
+
+        </div>
       </div>
     </form>
   </dialog>

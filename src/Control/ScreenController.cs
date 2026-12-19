@@ -182,9 +182,16 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
             int gen = Volatile.Read(ref _generation);
             try
             {
+                int brightness = fans.ActiveSchedule?.ScreenBrightness ?? cfg.Brightness;   // a schedule can dim the screen
+                if (gen == appliedGen && brightness != _appliedBrightness)
+                {
+                    k.LcdSetBrightnessRotation(brightness, cfg.Rotation / 90);
+                    _appliedBrightness = brightness;
+                }
                 if (gen != appliedGen)
                 {
-                    k.LcdSetBrightnessRotation(cfg.Brightness, cfg.Rotation / 90);
+                    k.LcdSetBrightnessRotation(brightness, cfg.Rotation / 90);
+                    _appliedBrightness = brightness;
                     if (cfg.Mode == ScreenMode.Liquid) k.LcdLiquidMode();
                     appliedGen = gen;
                     frameIndex = 0;
@@ -275,6 +282,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
     }
 
     string? _lastOverlay, _lastLoggedError;
+    int _appliedBrightness = -1;
     DateTime _lastStaticSent = DateTime.MinValue;
 
     static async Task Delay(int ms, CancellationToken ct)

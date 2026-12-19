@@ -282,3 +282,58 @@ body[data-header="plain"] .brand-text { filter: none; }
 .pan input[type=range] { flex: 1; min-width: 60px; }
 #screenLabel1, #screenLabel2 { width: 180px; }
 .pan { max-width: 460px; }
+
+/* ---------- Settings window: side menu + one page at a time ---------- */
+dialog.settings-dlg { width: min(900px, 95vw); height: min(720px, 90vh); padding: 0; }
+.settings-dlg form { display: flex; flex-direction: column; height: 100%; }
+.settings-dlg .dlg-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.settings-dlg .dlg-head h2 { margin: 0; }
+.set-body { display: grid; grid-template-columns: 180px 1fr; flex: 1; min-height: 0; }
+.set-nav { display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; border-right: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 85%, #000); }
+.set-nav button { text-align: left; background: none; border: 0; color: var(--muted); padding: 9px 12px; border-radius: 7px; font-weight: 600; cursor: pointer; box-shadow: none; }
+.set-nav button:hover { color: var(--text); background: var(--panel2); }
+.set-nav button.on { color: var(--text); background: var(--panel2); box-shadow: inset 3px 0 0 var(--accent); }
+.set-pages { overflow: auto; padding: 4px 20px 20px; }
+.set-page fieldset { margin: 14px 0; padding: 12px 14px; }
+.set-page legend { font-size: 13px; font-weight: 700; color: var(--text); }
+details.advanced { margin: 14px 0; }
+details.advanced summary { cursor: pointer; color: var(--muted); font-weight: 600; padding: 4px 0; }
+.sched-pill { background: color-mix(in srgb, var(--accent) 18%, var(--panel2)) !important; border-color: var(--accent) !important; }
+
+/* Schedules */
+#schedArea.off { opacity: .5; }
+.sched-list { display: grid; gap: 10px; margin-bottom: 10px; }
+.sched-card { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; display: grid; gap: 8px; background: var(--panel2); }
+.sc-top { display: flex; align-items: center; gap: 8px; }
+.sc-name { flex: 1; font-weight: 700; }
+.sc-days { display: flex; gap: 4px; flex-wrap: wrap; }
+.sc-days .day { padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line); background: none; color: var(--muted); font-size: 12px; cursor: pointer; box-shadow: none; }
+.sc-days .day.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+.sc-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sc-row > span:first-child { width: 60px; color: var(--muted); font-size: 13px; }
+.sc-row input[type=number] { width: 70px; }
+.sc-row input[type=range] { flex: 0 1 180px; }
+
+/* Health tab */
+.health-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 10px; }
+.health-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--panel2); display: grid; gap: 8px; border-left: 4px solid var(--muted); }
+.health-card.lvl-ok { border-left-color: var(--ok); }
+.health-card.lvl-warn { border-left-color: var(--warn); }
+.health-card.lvl-bad { border-left-color: var(--bad); }
+.hc-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.hc-chip { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+.lvl-ok .hc-chip { color: var(--ok); } .lvl-warn .hc-chip { color: var(--warn); } .lvl-bad .hc-chip { color: var(--bad); }
+.hc-status { font-size: 13px; }
+.hc-spark svg { width: 100%; height: 40px; display: block; background: var(--panel); border-radius: 6px; }
+.hc-spark:empty { display: none; }
+.hc-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.hc-stats b { color: var(--text); }
+.hc-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.section-head { display: flex; align-items: center; gap: 10px; }
+.hcReset { white-space: nowrap; }
+.set-page fieldset label > select, .set-page fieldset label > input[type=number] { width: 280px; max-width: 60%; }
+.set-page .setpoints .sp-head, .set-page .setpoints .sp-row { grid-template-columns: 90px 140px 140px; }
+.sc-row select { width: 140px; }
+.sc-name { background: transparent; border: 1px solid transparent; font-size: 14px; }
+.sc-name:hover, .sc-name:focus { border-color: var(--line); background: var(--panel); }
+.set-page fieldset label > select, .set-page fieldset label > input[type=number] { flex: 0 0 280px; width: 280px; max-width: 60%; }

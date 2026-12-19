@@ -15,7 +15,8 @@ public sealed record DeviceDto(string Name, string? Info, string? Error);
 public sealed record StateDto(
     long Time, List<SensorDto> Sensors, List<ChannelDto> Channels,
     List<string> Alerts, List<DeviceDto> Devices, bool SafetyActive, bool Calibrating,
-    float? CpuLoad, string LoadLevel, List<UsualDto> Usual, bool LearningEnabled);
+    float? CpuLoad, string LoadLevel, List<UsualDto> Usual, bool LearningEnabled,
+    string? ActiveSchedule, bool HealthEnabled);
 
 public sealed class ChannelPatch
 {
@@ -60,7 +61,7 @@ public sealed class FanManager : BackgroundService
         public float AutoTarget = -1;      // hysteresis memory
         public float RaisedAtTemp;
         public DateTime? ZeroRpmSince;
-        public bool EverSpun;   // false = probably an empty header: no 0 RPM warning for it
+        public bool EverSpun, StopLogged;   // false = probably an empty header: no 0 RPM warning for it
         public float Integral;             // (kept for compatibility)
         public Dictionary<string, float> Integrals = new();   // learning Auto's correction, per sensor
         public string? RaisedBy;           // sensor that last pushed the speed up (for hysteresis)
@@ -178,7 +179,12 @@ public sealed class FanManager : BackgroundService
         return $"{char.ToUpper(control[0])}{control[1..]} · {size}";
     }
 
-    public FanManager(AppConfig cfg, ILogger<FanManager> log) { _cfg = cfg; _log = log; }
+    public FanManager(AppConfig cfg, HealthTracker health, ILogger<FanManager> log) { _cfg = cfg; _health = health; _log = log; }
+    readonly HealthTracker _health;
+    ScheduleRule? _activeSchedule;
+    /// <summary>The schedule in effect right now (null = none, or schedules are off).</summary>
+    public ScheduleRule? ActiveSchedule { get { lock (_lock) return _activeSchedule; } }
+    public HealthTracker Health => _health;
 
     // ---------- public API used by the web endpoints ----------
 
@@ -244,6 +250,12 @@ public sealed class FanManager : BackgroundService
                         break;
                     case "learningenabled": _cfg.LearningEnabled = v.GetBoolean(); break;
                     case "autobalance": _cfg.AutoBalance = Math.Clamp(v.GetInt32(), 0, 100); break;
+                    case "schedulesenabled": _cfg.SchedulesEnabled = v.GetBoolean(); break;
+                    case "schedules": _cfg.Schedules = Schedules.Parse(v); break;
+                    case "healthenabled":
+                        _cfg.HealthEnabled = v.GetBoolean();
+                        if (!_cfg.HealthEnabled) _health.Save();
+                        break;
                     case "traystyle": _cfg.TrayStyle = v.GetString() == "Flag" ? "Flag" : "Clear"; break;
                     case "traysensorid":
                         var t = v.ValueKind == JsonValueKind.String ? v.GetString() : null;
@@ -416,6 +428,9 @@ public sealed class FanManager : BackgroundService
             if (incoming.Screen != null) _cfg.Screen = incoming.Screen;
             foreach (var (id, c) in incoming.Channels)
                 _cfg.Channels[id] = c;
+            _cfg.SchedulesEnabled = incoming.SchedulesEnabled;
+            if (incoming.Schedules != null) _cfg.Schedules = Schedules.Parse(JsonSerializer.SerializeToElement(incoming.Schedules));
+            _cfg.HealthEnabled = incoming.HealthEnabled;
             if (incoming.FanOrder is { Count: > 0 }) _cfg.FanOrder = incoming.FanOrder.Take(100).ToList();
             foreach (var (id, n) in incoming.SensorNames ?? new())
                 _cfg.SensorNames[id] = n;          // fans not present on this PC are kept but simply unused
@@ -539,6 +554,7 @@ public sealed class FanManager : BackgroundService
             {
                 _log.LogInformation("Stopping: handing all fans back to system control.");
                 _learn.Save();
+                if (_cfg.HealthEnabled) _health.Save();
                 foreach (var b in _backends) { try { b.Dispose(); } catch (Exception ex) { _log.LogError(ex, "Release failed"); } }
             }
         }
@@ -690,12 +706,13 @@ public sealed class FanManager : BackgroundService
             var rt = _rt[ch.Id];
             bool shouldSpin = ch.IsPump || (ch.DutyPercent ?? 0) >= 30;
             if (ch.Rpm > 0) rt.EverSpun = true;
-            if (ch.Rpm == 0 && shouldSpin) rt.ZeroRpmSince ??= now; else rt.ZeroRpmSince = null;
+            if (ch.Rpm == 0 && shouldSpin) rt.ZeroRpmSince ??= now; else { rt.ZeroRpmSince = null; rt.StopLogged = false; }
             if (rt.ZeroRpmSince is DateTime since)
             {
                 var secs = (now - since).TotalSeconds;
                 if (ch.IsPump && secs >= 3) { pumpStalled = true; alerts.Add("Kraken pump reports 0 RPM: all fans forced to 100%. Check the pump's power cable."); }
-                else if (!ch.IsPump && secs >= 5 && rt.EverSpun && !IsHidden(ch)) alerts.Add($"{Name(ch)} reports 0 RPM while it should be spinning (unplugged, stalled, or zero-RPM fan).");
+                if (secs >= 5 && rt.EverSpun && !rt.StopLogged) { rt.StopLogged = true; if (_cfg.HealthEnabled) _health.Stopped(ch.Id, DateTime.Now); }
+                if (!ch.IsPump && secs >= 5 && rt.EverSpun && !IsHidden(ch)) alerts.Add($"{Name(ch)} reports 0 RPM while it should be spinning (unplugged, stalled, or zero-RPM fan).");
             }
         }
 
@@ -704,6 +721,14 @@ public sealed class FanManager : BackgroundService
                        "). Quit it from the tray or Task Manager so it doesn't fight Freedom Fan over the Kraken.");
 
         bool safety = critical || pumpStalled;
+        _activeSchedule = Schedules.Active(_cfg, DateTime.Now);
+        int? speedCap = _activeSchedule?.MaxSpeed;
+        var nowLocal = DateTime.Now;
+        if (_cfg.HealthEnabled)
+        {
+            foreach (var ch in AllChannels()) _health.Observe(ch.Id, ch.DutyPercent, ch.Rpm, nowLocal);
+            _health.EndTick();
+        }
         foreach (var ch in AllChannels())
         {
             if (!_rpmHistory.TryGetValue(ch.Id, out var rpmHist)) _rpmHistory[ch.Id] = rpmHist = new();
@@ -779,6 +804,7 @@ public sealed class FanManager : BackgroundService
                         if (live.Count < srcs.Count && !IsHidden(ch))
                             alerts.Add($"{Name(ch)}: one of its temperature sources stopped reporting; following the others.");
                         target = AutoTarget(ch.Id, cc, rt, live.Select(id => (id, values[id]!.Value, KindOf(id, sensors))).ToList(), min, level, dt);
+                        if (speedCap is int cap && !ch.IsPump) target = Math.Min(target, Math.Max(cap, min));
                     }
                 }
 
@@ -844,7 +870,9 @@ public sealed class FanManager : BackgroundService
             sensors.Where(x => x.Kind is SensorKind.Cpu or SensorKind.Liquid)
                    .Select(x => new UsualDto(x.Id, SensorName(x), Enumerable.Range(0, Learner.Levels).Select(l => _learn.Average(x.Id, l) is double a ? Math.Round(a, 1) : (double?)null).ToArray()))
                    .ToList(),
-            _cfg.LearningEnabled);
+            _cfg.LearningEnabled,
+            _activeSchedule is { } sch ? $"{sch.Name} ({(sch.Profile == "Custom" ? "custom" : sch.Profile.ToLowerInvariant())}{(sch.MaxSpeed is int mx ? $", max {mx}%" : "")})" : null,
+            _cfg.HealthEnabled);
     }
 
     /// <summary>The sensors a fan follows: its chosen list, its single chosen sensor, or the default.</summary>
@@ -953,7 +981,8 @@ public sealed class FanManager : BackgroundService
     }
 
     /// <summary>The temperature learning Auto aims for, between Idle and Max depending on the Quiet ↔ Cool balance.</summary>
-    float Target(Setpoint sp) => sp.MaxC - (sp.MaxC - sp.IdleC) * (0.2f + 0.8f * _cfg.AutoBalance / 100f);
+    int EffectiveBalance => _activeSchedule is { } r ? Schedules.BalanceOf(r, _cfg.AutoBalance) : _cfg.AutoBalance;
+    float Target(Setpoint sp) => sp.MaxC - (sp.MaxC - sp.IdleC) * (0.2f + 0.8f * EffectiveBalance / 100f);
 
     /// <summary>Advances the calibration state machine for the fan being calibrated. Returns a status line.</summary>
     string CalStep(IFanChannel ch, ChannelConfig cc, DateTime now)

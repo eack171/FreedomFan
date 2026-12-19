@@ -155,6 +155,10 @@ function render(s) {
 
   renderLearning(s);
   updateKrakenTab(s);
+  updateHealthTab(s);
+  const sp = $("#schedulePill");
+  sp.hidden = !s.activeSchedule;
+  if (s.activeSchedule) sp.textContent = "🕑 " + s.activeSchedule;
   $("#devices").innerHTML = s.devices.map(d =>
     `<div class="device"><b>${esc(d.name)}</b> ${d.info ? `<span class="note">${esc(d.info)}</span>` : ""}
      ${d.error ? `<div class="err">${esc(d.error)}</div>` : ""}</div>`).join("") || `<div class="note">No devices.</div>`;
@@ -514,8 +518,88 @@ $("#openSettings").onclick = async () => {
     if (el.id === "traySelect") continue;
     if (el.type === "checkbox") el.checked = !!pick(cfg, el.name); else el.value = pick(cfg, el.name) ?? "";
   }
+  schedules = JSON.parse(JSON.stringify(pick(cfg, "schedules") || [])).map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k[0].toLowerCase() + k.slice(1), v])));
+  renderSchedules();
+  let page = "general"; try { page = localStorage.getItem("ff.setPage") || "general"; } catch { }
+  showSetPage(form.querySelector(`.set-page[data-set="${page}"]`) ? page : "general");
   dlg.showModal();
 };
+// Settings pages
+function showSetPage(name) {
+  $("#setNav").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.set === name));
+  form.querySelectorAll(".set-page").forEach(p => p.hidden = p.dataset.set !== name);
+  try { localStorage.setItem("ff.setPage", name); } catch { }
+}
+$("#setNav").onclick = (e) => { const b = e.target.closest("button"); if (b) showSetPage(b.dataset.set); };
+$("#healthClear").onclick = async () => {
+  if (!confirm("Delete all fan health history? Tracking starts again from today.")) return;
+  await send("POST", "/api/health/clear").then(() => saveStatus("Health history cleared ✓", "ok")).catch(e => saveStatus("Not cleared: " + e.message, "bad"));
+};
+
+// ---------- Schedules (optional) ----------
+let schedules = [];
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const PROFILE_NOTES = { Quiet: "Lets temperatures run warmer for less noise", Balanced: "Your normal Quiet ↔ Cool setting", Cool: "Keeps everything as cool as it can", Custom: "Pick your own Quiet ↔ Cool balance" };
+function renderSchedules() {
+  const on = $('[name="schedulesEnabled"]').checked;
+  $("#schedArea").classList.toggle("off", !on);
+  const list = $("#schedList");
+  list.innerHTML = schedules.map((r, i) => `
+    <div class="sched-card" data-i="${i}">
+      <div class="sc-top">
+        <label class="check" title="Turn this schedule on or off"><input type="checkbox" data-k="enabled" ${r.enabled !== false ? "checked" : ""}></label>
+        <input class="sc-name" data-k="name" value="${esc(r.name || "")}" maxlength="30" placeholder="Name">
+        <button type="button" class="ghost small sc-del" title="Delete this schedule">Delete</button>
+      </div>
+      <div class="sc-days">${DAY_NAMES.map((d, b) => `<button type="button" class="day ${(r.days >> b) & 1 ? "on" : ""}" data-bit="${b}">${d}</button>`).join("")}</div>
+      <div class="sc-row"><span>From</span><input type="time" data-k="start" value="${esc(r.start)}"><span>to</span><input type="time" data-k="end" value="${esc(r.end)}">
+        <span class="note">${r.end <= r.start ? "(ends the next morning)" : ""}</span></div>
+      <div class="sc-row"><span>Cooling</span>
+        <select data-k="profile">${["Quiet", "Balanced", "Cool", "Custom"].map(p => `<option ${r.profile === p ? "selected" : ""}>${p}</option>`).join("")}</select>
+        ${r.profile === "Custom" ? `<span class="note">Quiet</span><input type="range" data-k="balance" min="0" max="100" step="5" value="${r.balance ?? 40}"><span class="note">Cool</span>` : `<span class="note">${PROFILE_NOTES[r.profile] || ""}</span>`}</div>
+      <div class="sc-row"><label class="check"><input type="checkbox" data-opt="maxSpeed" ${r.maxSpeed != null ? "checked" : ""}> Limit case fans to</label>
+        <input type="number" data-k="maxSpeed" min="20" max="100" step="5" value="${r.maxSpeed ?? 60}" ${r.maxSpeed == null ? "disabled" : ""}><span class="note">%</span></div>
+      ${screen?.supported ? `<div class="sc-row"><label class="check"><input type="checkbox" data-opt="screenBrightness" ${r.screenBrightness != null ? "checked" : ""}> Kraken screen brightness</label>
+        <input type="range" data-k="screenBrightness" min="0" max="100" step="5" value="${r.screenBrightness ?? 10}" ${r.screenBrightness == null ? "disabled" : ""}><span class="note">${r.screenBrightness ?? 10}%</span></div>` : ""}
+    </div>`).join("") || `<p class="note">No schedules yet.</p>`;
+}
+let schedSaveTimer = null;
+function saveSchedules() {
+  clearTimeout(schedSaveTimer);
+  schedSaveTimer = setTimeout(() => patchSetting({ schedules }), 400);
+}
+$("#schedAdd").onclick = () => {
+  schedules.push(schedules.length === 0
+    ? { name: "Night", enabled: true, days: 127, start: "23:00", end: "07:00", profile: "Quiet", balance: 40, maxSpeed: null, screenBrightness: null }
+    : { name: "Schedule " + (schedules.length + 1), enabled: true, days: 31, start: "09:00", end: "17:00", profile: "Balanced", balance: 40, maxSpeed: null, screenBrightness: null });
+  if (!$('[name="schedulesEnabled"]').checked) { $('[name="schedulesEnabled"]').checked = true; patchSetting({ schedulesEnabled: true }); }
+  renderSchedules(); saveSchedules();
+};
+$("#schedList").addEventListener("click", (e) => {
+  const card = e.target.closest(".sched-card"); if (!card) return;
+  const r = schedules[+card.dataset.i];
+  if (e.target.classList.contains("sc-del")) { schedules.splice(+card.dataset.i, 1); renderSchedules(); saveSchedules(); return; }
+  const day = e.target.closest(".day");
+  if (day) { r.days ^= 1 << +day.dataset.bit; renderSchedules(); saveSchedules(); }
+});
+for (const ev of ["change", "input"]) $("#schedList").addEventListener(ev, (e) => {
+  e.stopPropagation();   // not a regular setting: saved as a whole list
+  const card = e.target.closest(".sched-card"); if (!card) return;
+  const r = schedules[+card.dataset.i], el = e.target;
+  if (el.dataset.opt) {
+    if (ev !== "change") return;
+    r[el.dataset.opt] = el.checked ? (el.dataset.opt === "maxSpeed" ? 60 : 10) : null;
+    renderSchedules(); saveSchedules(); return;
+  }
+  const k = el.dataset.k; if (!k) return;
+  if (el.type === "checkbox") r[k] = el.checked;
+  else if (el.type === "range" || el.type === "number") { if (el.value === "") return; r[k] = +el.value; }
+  else r[k] = el.value;
+  if (k === "screenBrightness") el.nextElementSibling.textContent = el.value + "%";
+  if (ev === "change" && (k === "profile" || k === "start" || k === "end")) renderSchedules();
+  if (ev === "change" || el.type === "range") saveSchedules();
+});
+
 // Every Settings field saves the moment it changes (no Save button to forget).
 function saveStatus(text, cls) {
   const el = $("#saveStatus"); el.textContent = text; el.className = "note " + (cls || "");
@@ -555,6 +639,7 @@ form.addEventListener("change", async (e) => {
     return patchSetting({ [k]: { [f]: +el.value } });
   }
   if (el.id === "autoStart") return setAutoStart(el.checked);
+  if (el.name === "schedulesEnabled") $("#schedArea").classList.toggle("off", !el.checked);
   if (!el.name) return;   // sensor names / file inputs save themselves
   const v = el.type === "checkbox" ? el.checked : el.tagName === "SELECT" ? el.value : +el.value;
   if (el.type === "number" && el.value === "") return;
@@ -601,13 +686,16 @@ $("#eggReset").onclick = async () => { await send("POST", "/api/egg/reset").catc
 // ---------- tabs ----------
 let currentTab = "fans";
 try { currentTab = localStorage.getItem("ff.tab") || "fans"; } catch { }
+const savedTab = currentTab;   // Health appears once the first reading says tracking is on
 function showTab(name) {
   if (name === "kraken" && $("#krakenTab").disabled) name = "fans";
+  if (name === "health" && $("#healthTab").hidden) name = "fans";
   currentTab = name;
   try { localStorage.setItem("ff.tab", name); } catch { }
   $("#tabs").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   document.querySelectorAll(".tab-page").forEach(p => p.hidden = p.dataset.page !== name);
   if (name === "graphs") { refreshCharts(); window.dispatchEvent(new Event("resize")); }
+  if (name === "health") pollHealth();
 }
 $("#tabs").onclick = (e) => { const b = e.target.closest("button"); if (b && !b.disabled) showTab(b.dataset.tab); };
 // The Kraken tab is only available while a Kraken is connected (and Kraken support isn't switched off).
@@ -618,6 +706,50 @@ function updateKrakenTab(s) {
   tab.title = kraken ? "" : "No NZXT Kraken is connected (or Kraken support is off in Settings)";
   if (!kraken && currentTab === "kraken") showTab("fans");
 }
+
+// ---------- Fan health (optional) ----------
+function updateHealthTab(s) {
+  const tab = $("#healthTab");
+  const was = tab.hidden;
+  tab.hidden = !s.healthEnabled;
+  if (!s.healthEnabled && currentTab === "health") showTab("fans");
+  if (was && !tab.hidden && savedTab === "health") showTab("health");
+}
+function healthSpark(trend) {
+  if (!trend || trend.length < 2) return "";
+  const W = 220, H = 40, vals = trend.map(p => p.rpm), lo = Math.min(...vals) * 0.97, hi = Math.max(...vals) * 1.03 || 1;
+  const X = i => 3 + i / (trend.length - 1) * (W - 6), Y = v => H - 3 - (v - lo) / (hi - lo || 1) * (H - 6);
+  const d = trend.map((p, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(p.rpm).toFixed(1)}`).join(" ");
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><title>Average RPM per day</title><path d="${d}" fill="none" stroke="var(--accent)" stroke-width="1.6"/></svg>`;
+}
+async function pollHealth() {
+  if (currentTab !== "health") return;
+  let h;
+  try { h = await (await fetch("/api/health")).json(); } catch { return; }
+  const list = $("#healthList");
+  if (!h.enabled) { list.innerHTML = `<p class="note">Fan health tracking is off (Settings → Fan health).</p>`; return; }
+  list.innerHTML = h.fans.map(f => {
+    const x = f.health;
+    const change = x.changePercent == null ? "–" : (x.changePercent > 0 ? "+" : "") + x.changePercent.toFixed(1) + "%";
+    return `<div class="health-card lvl-${x.level}">
+      <div class="hc-top"><b>${esc(f.name)}</b><span class="hc-chip">${{ ok: "Healthy", warn: "Check soon", bad: "Needs attention", info: "Learning" }[x.level] || ""}</span></div>
+      <div class="hc-status">${esc(x.status)}</div>
+      <div class="hc-spark">${healthSpark(x.trend)}</div>
+      <div class="hc-stats">
+        <span title="Speed now compared with when tracking started, at the same settings">Speed vs normal <b>${change}</b></span>
+        <span>Run time this week <b>${x.runHoursWeek} h</b></span>
+        <span>Stops this week <b>${x.stopsWeek}</b></span>
+      </div>
+      <div class="hc-foot"><span class="note">${x.since ? "Tracking since " + esc(x.since) + (x.baselineFrom ? ` · normal reset ${esc(x.baselineFrom)}` : "") + (x.step ? ` · graph: RPM at ${x.step}%` : "") : "No data yet"}</span>
+        ${x.since ? `<button class="ghost small hcReset" data-id="${esc(f.id)}" title="Use the next week as this fan's new normal (after cleaning or replacing it)">I cleaned it</button>` : ""}</div>
+    </div>`;
+  }).join("") || `<p class="note">No fans to show.</p>`;
+  list.querySelectorAll(".hcReset").forEach(b => b.onclick = async () => {
+    await send("POST", "/api/health/reset?id=" + encodeURIComponent(b.dataset.id)).catch(console.error);
+    pollHealth();
+  });
+}
+setInterval(pollHealth, 30000);
 
 // ---------- Kraken screen ----------
 let screen = null, screenBusy = false;

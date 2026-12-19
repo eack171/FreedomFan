@@ -139,6 +139,25 @@ public sealed class ScreenConfig
     public int ImageOffsetY { get; set; }
 }
 
+/// <summary>A time window (on chosen days) that changes how Auto runs.</summary>
+public sealed class ScheduleRule
+{
+    public string Name { get; set; } = "Night";
+    public bool Enabled { get; set; } = true;
+    /// <summary>Days it starts on, bit 0 = Monday … bit 6 = Sunday.</summary>
+    public int Days { get; set; } = 127;
+    /// <summary>"HH:mm". If End is earlier than Start, it runs past midnight.</summary>
+    public string Start { get; set; } = "23:00";
+    public string End { get; set; } = "07:00";
+    /// <summary>"Quiet", "Balanced", "Cool" or "Custom" (uses Balance).</summary>
+    public string Profile { get; set; } = "Quiet";
+    public int Balance { get; set; } = 40;
+    /// <summary>Highest speed Auto may use for case/radiator fans (null = no limit). Safety still overrides it.</summary>
+    public int? MaxSpeed { get; set; }
+    /// <summary>Kraken screen brightness while active (null = leave it).</summary>
+    public int? ScreenBrightness { get; set; }
+}
+
 /// <summary>Auto setpoints for one kind of sensor.</summary>
 public sealed class Setpoint
 {
@@ -187,6 +206,11 @@ public sealed class AppConfig
 
     /// <summary>Auto's balance, 0 = quietest (runs closer to Max), 100 = coolest (aims for Idle).</summary>
     public int AutoBalance { get; set; } = 40;
+    /// <summary>Optional: schedules that change how Auto behaves at set times (e.g. quiet at night).</summary>
+    public bool SchedulesEnabled { get; set; }
+    public List<ScheduleRule> Schedules { get; set; } = new();
+    /// <summary>Optional: track each fan's speed over weeks to spot dust or a wearing fan.</summary>
+    public bool HealthEnabled { get; set; }
 
     /// <summary>Kraken models we haven't verified are read-only unless this is turned on.</summary>
     public bool AllowUnknownKraken { get; set; } = false;

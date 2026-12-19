@@ -54,7 +54,7 @@ until you switch a fan to Auto or Manual.
 - The **What Auto has learned** panel shows each fan's progress, its learned effect, and your usual
   temperatures. Learning can be reset per fan or all at once.
 
-### Setpoints (Settings → Auto setpoints)
+### Setpoints (Settings → Cooling)
 | Sensor | Idle | Max |
 |---|---|---|
 | CPU | 50 °C | 75 °C |
@@ -64,7 +64,7 @@ until you switch a fan to Auto or Manual.
 GPU fans are left to the graphics driver (AMD/NVIDIA) unless you turn on **Settings → Control GPU fans
 too**. Then GPU fans get their own cards (Auto follows the GPU temperature by default) and a GPU over its
 Max + 5 °C forces fans to 100%. Not every card allows apps to set its fans (many AMD RX 7000 cards keep
-it in firmware); the Devices panel says if yours doesn't. The GPU row (50 / 80 °C) appears in Settings
+it in firmware); Settings → Hardware → Devices says if yours doesn't. The GPU row (50 / 80 °C) appears in Settings
 when GPU fan control is on or a case fan follows a GPU temperature.
 
 ### Safety
@@ -127,13 +127,37 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   (14 colour pickers plus the top-bar style), rename or delete. Up to 20 of your own presets.
 
 ### Control panel
-- An American-flag top bar and your key temperatures always on show, then three tabs:
-  - **Fans**: fan cards, *What Auto has learned*, and Devices.
+- An American-flag top bar and your key temperatures always on show, then these tabs:
+  - **Fans**: fan cards (with *Calibrate all* and *All → System* above them) and *What Auto has learned*.
   - **Graphs**: temperature and fan-speed graphs (10 min / 1 h / 24 h).
   - **Kraken**: the Kraken screen controls. The tab is greyed out when no Kraken is connected or
     Kraken support is switched off.
-- **Settings save the moment you change them** ("Saved ✓").
-- **Copy diagnostics** (Devices panel) gathers everything needed to troubleshoot, including recent errors.
+  - **Health** (only when fan health tracking is on): see below.
+- **Settings** has a menu down the side, one page at a time: General (Windows and tray icon), Cooling
+  (setpoints, Auto mode, and an *Advanced* section for smoothness), Schedules, Fan health, Appearance,
+  Sensor names, Hardware (Kraken and GPU options, the Devices list) and Updates & backup.
+  Settings save the moment you change them ("Saved ✓").
+- **Copy diagnostics** (Settings → Hardware) gathers everything needed to troubleshoot, including recent errors.
+
+### Schedules (optional, Settings → Schedules)
+- Off until you turn on **Use schedules**. Add as many as you like, each with a name, days, and a start
+  and end time (an end earlier than the start runs past midnight, e.g. 23:00–07:00).
+- While a schedule is active, Auto runs **Quiet**, **Balanced** (your normal setting), **Cool**, or a
+  **Custom** Quiet ↔ Cool balance. Optionally it can also **limit case fans** to a top speed (the pump is
+  never limited) and **dim the Kraken screen**.
+- The top bar shows which schedule is active. Safety always wins: a schedule never stops fans speeding up
+  when something gets too hot.
+
+### Fan health (optional, Settings → Fan health)
+- Off until you turn on **Track fan health**, which adds a **Health** tab.
+- While a fan holds a steady setting, Freedom Fan averages its RPM for that setting each day. After about a
+  week it knows what's normal for that fan, and from then on compares the latest week with it:
+  - **Healthy**: running at its normal speed.
+  - **Check soon**: 5% or more slower than it used to be (usually dust).
+  - **Needs attention**: 12% or more slower, or it stopped unexpectedly this week.
+- Each fan also shows a graph of its daily RPM, run time this week and unexpected stops.
+  After cleaning or replacing a fan, press **I cleaned it** so the next week becomes its new normal.
+- The history stays on this PC (`health.json` next to the settings). *Clear health history* deletes it.
 
 ### Start with Windows, updates and backups
 - **Start with Windows** (Settings): Freedom Fan runs as a background service from
