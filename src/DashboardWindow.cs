@@ -211,33 +211,68 @@ public static class DashboardWindow
 
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
-        /// <summary>Draws the temperature as the tray icon: navy when fine, amber above Idle, red at Max.</summary>
+        /// <summary>
+        /// Draws the temperature as a little flag: navy with two white stars and red-white stripes along the
+        /// bottom. The number turns gold above the Idle setpoint, and the whole icon goes red at Max.
+        /// </summary>
         void DrawIcon(float? value, string kind)
         {
             const int S = 32;
+            var sp = _setpoints.TryGetValue(kind, out var x) ? x : (Idle: 50f, Max: 80f);
+            bool hot = value is float hv && hv >= sp.Max;
+            bool warm = value is float wv && wv > sp.Idle && !hot;
+
+            Color navy = Color.FromArgb(60, 59, 110), red = Color.FromArgb(178, 34, 52), alarm = Color.FromArgb(198, 40, 40);
             using var bmp = new Bitmap(S, S);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                var sp = _setpoints.TryGetValue(kind, out var x) ? x : (Idle: 50f, Max: 80f);
-                Color bg = value is not float v ? Color.FromArgb(90, 90, 100)
-                         : v >= sp.Max ? Color.FromArgb(198, 40, 40)
-                         : v > sp.Idle ? Color.FromArgb(214, 140, 20)
-                         : Color.FromArgb(60, 59, 110);
-                using (var path = Rounded(new Rectangle(0, 0, S - 1, S - 1), 8))
-                using (var b = new SolidBrush(bg))
-                    g.FillPath(b, path);
+                using var shape = Rounded(new Rectangle(0, 0, S - 1, S - 1), 7);
+                g.SetClip(shape);
 
+                using (var b = new SolidBrush(value == null ? Color.FromArgb(90, 90, 100) : hot ? alarm : navy))
+                    g.FillRectangle(b, 0, 0, S, S);
+
+                // stripes along the bottom
+                Color s1 = hot ? Color.White : red, s2 = hot ? Color.FromArgb(153, 20, 26) : Color.White;
+                for (int i = 0; i < 3; i++)
+                    using (var b = new SolidBrush(i % 2 == 0 ? s1 : s2))
+                        g.FillRectangle(b, 0, 23 + i * 3, S, 3);
+
+                // two stars up top
+                foreach (var cx in new[] { 4.5f, 27.5f })
+                    using (var st = StarPath(cx, 4.5f, 2.8f, 1.1f)) g.FillPath(Brushes.White, st);
+
+                // the temperature, with a thin dark outline so it stays readable on any background
                 string txt = value is float t ? (t >= 99.5f ? "99" : Math.Round(t).ToString("0")) : "--";
-                using var font = new Font("Segoe UI", txt.Length >= 2 ? 19f : 22f, FontStyle.Bold, GraphicsUnit.Pixel);
+                using var text = new GraphicsPath();
+                using var fam = new FontFamily("Segoe UI");
                 using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                g.DrawString(txt, font, Brushes.White, new RectangleF(0, 1, S, S), sf);
+                text.AddString(txt, fam, (int)FontStyle.Bold, txt.Length >= 2 ? 18f : 21f, new RectangleF(0, -1, S, 26), sf);
+                using (var outline = new Pen(Color.FromArgb(130, 0, 0, 0), 2.2f) { LineJoin = LineJoin.Round })
+                    g.DrawPath(outline, text);
+                using (var fill = new SolidBrush(warm ? Color.FromArgb(255, 209, 102) : Color.White))
+                    g.FillPath(fill, text);
             }
             var h = bmp.GetHicon();
             _tray.Icon = Icon.FromHandle(h);
             if (_lastHicon != IntPtr.Zero) DestroyIcon(_lastHicon);
             _lastHicon = h;
+        }
+
+        static GraphicsPath StarPath(float cx, float cy, float ro, float ri)
+        {
+            var pts = new PointF[10];
+            for (int k = 0; k < 10; k++)
+            {
+                double a = (-90 + k * 36) * Math.PI / 180;
+                float r = k % 2 == 0 ? ro : ri;
+                pts[k] = new PointF(cx + r * (float)Math.Cos(a), cy + r * (float)Math.Sin(a));
+            }
+            var p = new GraphicsPath();
+            p.AddPolygon(pts);
+            return p;
         }
 
         static GraphicsPath Rounded(Rectangle r, int rad)
