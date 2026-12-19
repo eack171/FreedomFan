@@ -49,7 +49,7 @@ public static class DashboardWindow
         readonly string _url;
         readonly bool _ownsEngine;
         readonly NotifyIcon _tray;
-        readonly Control _marshal = new();
+        readonly System.Windows.Forms.Control _marshal = new();
         readonly System.Windows.Forms.Timer _timer = new() { Interval = 2000 };
         readonly Icon? _appIcon;
         Form? _form;
