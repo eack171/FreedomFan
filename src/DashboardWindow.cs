@@ -68,6 +68,7 @@ public static class DashboardWindow
         string? _traySensor;
         bool _minimizeToTray = true;
         string _trayStyle = "Flag";
+        bool _goldTheme;
         readonly Dictionary<string, (float Idle, float Max)> _setpoints = new();
         DateTime _cfgAt = DateTime.MinValue;
 
@@ -161,6 +162,7 @@ public static class DashboardWindow
                     _traySensor = Str(r, "traySensorId");
                     _minimizeToTray = !Has(r, "minimizeToTray", out var mt) || mt.ValueKind != JsonValueKind.False;
                     _trayStyle = Str(r, "trayStyle") ?? "Flag";
+                    _goldTheme = Has(r, "theme", out var th) && Str(th, "preset") == "gold";
                     _setpoints.Clear();
                     foreach (var k in new[] { "Cpu", "Gpu", "Liquid", "Other" })
                         if (Has(r, k, out var sp)) _setpoints[k] = (Num(sp, "idleC"), Num(sp, "maxC"));
@@ -244,7 +246,7 @@ public static class DashboardWindow
             using (var g = Graphics.FromImage(bmp))
             {
                 if (_trayStyle == "Flag") DrawFlagStyle(g, S, txt, value == null, warm, hot);
-                else DrawClearStyle(g, S, txt, value == null, warm, hot);
+                else DrawClearStyle(g, S, txt, value == null, warm, hot, _goldTheme);
             }
             var h = bmp.GetHicon();
             _tray.Icon = Icon.FromHandle(h);
@@ -271,11 +273,12 @@ public static class DashboardWindow
         /// on a background whose colour is the status: navy = fine, amber = above Idle, red = at Max.
         /// A thin red-white stripe along the bottom keeps the flag theme where there's room for it.
         /// </summary>
-        static void DrawClearStyle(Graphics g, int S, string txt, bool noData, bool warm, bool hot)
+        static void DrawClearStyle(Graphics g, int S, string txt, bool noData, bool warm, bool hot, bool gold = false)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Color bg = noData ? Color.FromArgb(95, 95, 105) : hot ? Color.FromArgb(211, 47, 47) : warm ? Color.FromArgb(245, 183, 0) : Color.FromArgb(43, 42, 92);
-            Color fg = warm ? Color.FromArgb(29, 28, 58) : Color.White;
+            Color normalBg = gold ? Color.FromArgb(11, 10, 7) : Color.FromArgb(43, 42, 92);
+            Color bg = noData ? Color.FromArgb(95, 95, 105) : hot ? Color.FromArgb(211, 47, 47) : warm ? Color.FromArgb(245, 183, 0) : normalBg;
+            Color fg = warm ? Color.FromArgb(29, 28, 58) : gold && !hot ? Color.FromArgb(232, 199, 90) : Color.White;
             using var shape = Rounded(new Rectangle(0, 0, S - 1, S - 1), Math.Max(2, S / 8));
             g.SetClip(shape);
             using (var b = new SolidBrush(bg)) g.FillRectangle(b, 0, 0, S, S);
@@ -285,8 +288,8 @@ public static class DashboardWindow
             {
                 strip = Math.Max(2, S / 10);
                 int half = Math.Max(1, strip / 2);
-                using var top = new SolidBrush(hot ? Color.White : Color.FromArgb(178, 34, 52));
-                using var bottom = new SolidBrush(hot ? Color.FromArgb(153, 20, 26) : Color.White);
+                using var top = new SolidBrush(hot ? Color.White : gold ? Color.FromArgb(212, 175, 55) : Color.FromArgb(178, 34, 52));
+                using var bottom = new SolidBrush(hot ? Color.FromArgb(153, 20, 26) : gold ? Color.FromArgb(249, 231, 159) : Color.White);
                 g.FillRectangle(top, 0, S - strip, S, half);
                 g.FillRectangle(bottom, 0, S - strip + half, S, strip - half);
             }

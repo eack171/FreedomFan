@@ -69,6 +69,16 @@ public enum ScreenMode
     Info
 }
 
+public sealed class ThemeConfig
+{
+    /// <summary>freedom, betsy, gadsden, gold, plain or custom.</summary>
+    public string Preset { get; set; } = "freedom";
+    /// <summary>Top bar: stars, betsy, gadsden, gold or plain.</summary>
+    public string Header { get; set; } = "stars";
+    /// <summary>Colour overrides by name (e.g. "accent": "#d4af37").</summary>
+    public Dictionary<string, string> Colors { get; set; } = new();
+}
+
 public sealed class FanSummary
 {
     public string Fan { get; set; } = "";
@@ -146,6 +156,9 @@ public sealed class AppConfig
 
     /// <summary>Kraken models we haven't verified are read-only unless this is turned on.</summary>
     public bool AllowUnknownKraken { get; set; } = false;
+
+    /// <summary>Look of the control panel: preset, top-bar style and any colours you changed.</summary>
+    public ThemeConfig Theme { get; set; } = new();
 
     /// <summary>Kraken screen settings.</summary>
     public ScreenConfig Screen { get; set; } = new();

@@ -144,6 +144,7 @@ public sealed class FanManager : BackgroundService
                         _cfg.GpuFanControl = on;
                         EnsureChannels();
                         break;
+                    case "theme": _cfg.Theme = ParseTheme(v); break;
                     case "learningenabled": _cfg.LearningEnabled = v.GetBoolean(); break;
                     case "autobalance": _cfg.AutoBalance = Math.Clamp(v.GetInt32(), 0, 100); break;
                     case "traystyle": _cfg.TrayStyle = v.GetString() == "Flag" ? "Flag" : "Clear"; break;
@@ -161,6 +162,27 @@ public sealed class FanManager : BackgroundService
             ConfigStore.Save(_cfg);
             return null;
         }
+    }
+
+    static readonly HashSet<string> ThemeColorNames = new() { "bg", "panel", "panel2", "line", "text", "muted", "accent", "onAccent",
+        "ok", "warn", "bad", "flagRed", "flagWhite", "flagBlue" };
+    static readonly System.Text.RegularExpressions.Regex HexColor = new("^#[0-9a-fA-F]{6}$");
+
+    static ThemeConfig ParseTheme(JsonElement v)
+    {
+        var t = new ThemeConfig();
+        foreach (var p in v.EnumerateObject())
+        {
+            if (p.Name.Equals("preset", StringComparison.OrdinalIgnoreCase) && p.Value.GetString() is { } pr &&
+                pr is "freedom" or "betsy" or "gadsden" or "gold" or "plain" or "custom") t.Preset = pr;
+            if (p.Name.Equals("header", StringComparison.OrdinalIgnoreCase) && p.Value.GetString() is { } hd &&
+                hd is "stars" or "betsy" or "gadsden" or "gold" or "plain") t.Header = hd;
+            if (p.Name.Equals("colors", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.Object)
+                foreach (var c in p.Value.EnumerateObject())
+                    if (ThemeColorNames.Contains(c.Name) && c.Value.GetString() is { } hex && HexColor.IsMatch(hex))
+                        t.Colors[c.Name] = hex;
+        }
+        return t;
     }
 
     static Setpoint MergeSetpoint(Setpoint cur, JsonElement v, float lo, float hi)

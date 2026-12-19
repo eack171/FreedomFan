@@ -93,6 +93,17 @@ when GPU fan control is on or a case fan follows a GPU temperature.
 - Left-click opens the control panel. Closing the window keeps Freedom Fan running in the tray (can be
   turned off in Settings).
 
+### Themes (Settings → Appearance)
+- **Presets:**
+  - **Freedom** (stars and stripes)
+  - **Betsy Ross** (13-star circle, colonial colours)
+  - **Don't Tread on Me** (Gadsden yellow with the rattlesnake and motto)
+  - **Trump Gold** (black and gold everywhere, including graphs and the tray icon)
+  - **Plain**
+- **Full editing:** change any of 14 colours (background, panels, text, accent, status colours, flag
+  colours) with live colour pickers, and pick the top-bar style separately. Any change becomes your own
+  *Custom* theme; *Reset colours* goes back to the preset.
+
 ### Control panel
 - An American-flag top bar and your key temperatures always on show, then three tabs:
   - **Fans**: fan cards, *What Auto has learned*, and Devices.

@@ -4,7 +4,53 @@
 const TOKEN_HEADER = "X-FreedomFan-Token";
 const TOKEN = window.__ffToken || "";
 
-const COLORS = ["#4cc2ff", "#ff7a59", "#4ade80", "#c084fc", "#ffd166", "#f472b6", "#2dd4bf", "#a3e635", "#fb923c", "#93c5fd"];
+let COLORS = ["#4cc2ff", "#ff7a59", "#4ade80", "#c084fc", "#ffd166", "#f472b6", "#2dd4bf", "#a3e635", "#fb923c", "#93c5fd"];
+
+// ---------- themes ----------
+const THEME_COLORS = [
+  ["bg", "Background"], ["panel", "Panels"], ["panel2", "Inputs"], ["line", "Borders"],
+  ["text", "Text"], ["muted", "Secondary text"], ["accent", "Accent / buttons"], ["onAccent", "Button text"],
+  ["ok", "Good"], ["warn", "Warning"], ["bad", "Alert"],
+  ["flagRed", "Flag red"], ["flagWhite", "Flag light"], ["flagBlue", "Flag blue"],
+];
+const CSS_VAR = { panel2: "--panel2", onAccent: "--on-accent", flagRed: "--flag-red", flagWhite: "--flag-white", flagBlue: "--flag-blue" };
+const THEMES = {
+  freedom: { header: "stars", colors: { bg: "#0f1115", panel: "#171a21", panel2: "#1e222b", line: "#2a2f3a", text: "#e6e8ec", muted: "#8b93a3",
+    accent: "#4cc2ff", onAccent: "#001522", ok: "#4ade80", warn: "#ffb347", bad: "#ff5d5d", flagRed: "#b22234", flagWhite: "#ffffff", flagBlue: "#3c3b6e" },
+    chart: ["#4cc2ff", "#ff7a59", "#4ade80", "#c084fc", "#ffd166", "#f472b6", "#2dd4bf", "#a3e635", "#fb923c", "#93c5fd"] },
+  betsy: { header: "betsy", colors: { bg: "#0e1420", panel: "#151d2c", panel2: "#1c2638", line: "#2c3a52", text: "#efe6d2", muted: "#a49d8a",
+    accent: "#e2c98f", onAccent: "#0a1f3d", ok: "#8fbf9f", warn: "#e0a458", bad: "#d9534f", flagRed: "#9e1b32", flagWhite: "#f3ead7", flagBlue: "#0a3161" },
+    chart: ["#e2c98f", "#d9534f", "#7fa7d9", "#f3ead7", "#b5838d", "#8fbf9f", "#c9a66b", "#6c8ebf"] },
+  gadsden: { header: "gadsden", colors: { bg: "#12110c", panel: "#1b1a12", panel2: "#24231a", line: "#3a3826", text: "#f1ead0", muted: "#a8a184",
+    accent: "#f2c300", onAccent: "#1a1600", ok: "#8fd14f", warn: "#ffb347", bad: "#ff5d5d", flagRed: "#6b8f2a", flagWhite: "#f2c300", flagBlue: "#1d2a0c" },
+    chart: ["#f2c300", "#8fd14f", "#e8d7a0", "#ff7a59", "#a9c25a", "#f1ead0", "#c9a227", "#6b8f2a"] },
+  gold: { header: "gold", colors: { bg: "#0b0a07", panel: "#15120a", panel2: "#1f1a0e", line: "#3d3216", text: "#f6ecd0", muted: "#b8a676",
+    accent: "#d4af37", onAccent: "#1a1405", ok: "#e8c75a", warn: "#ffb347", bad: "#ff6b5d", flagRed: "#d4af37", flagWhite: "#f9e79f", flagBlue: "#0b0a07" },
+    chart: ["#d4af37", "#f9e79f", "#b8860b", "#ffd700", "#e6be8a", "#c5a253", "#fff1b8", "#a67c1a"] },
+  plain: { header: "plain", colors: null, chart: null },
+};
+let theme = { preset: "freedom", header: "stars", colors: {} };
+function themeColors(t) { return { ...(THEMES[t.preset]?.colors || THEMES.freedom.colors), ...t.colors }; }
+function applyTheme(t) {
+  theme = { preset: t.preset || "freedom", header: t.header || THEMES[t.preset]?.header || "stars", colors: t.colors || {} };
+  const cols = themeColors(theme);
+  for (const [k, v] of Object.entries(cols)) document.documentElement.style.setProperty(CSS_VAR[k] || "--" + k, v);
+  document.body.dataset.header = theme.header;
+  const chart = THEMES[theme.preset]?.chart || THEMES.freedom.chart;
+  if (chart.join() !== COLORS.join()) { COLORS = chart; for (const id in charts) { charts[id].u.destroy(); delete charts[id]; } if (typeof refreshCharts === "function") refreshCharts(); }
+}
+let themeSaveTimer = null;
+function saveTheme() {
+  clearTimeout(themeSaveTimer);
+  themeSaveTimer = setTimeout(() => patchSetting({ theme }), 400);
+}
+function renderThemeEditor() {
+  $("#themePreset").value = theme.preset;
+  $("#themeHeader").value = theme.header;
+  const cols = themeColors(theme);
+  $("#themeColors").innerHTML = THEME_COLORS.map(([k, label]) =>
+    `<label>${label}<input type="color" data-theme-color="${k}" value="${cols[k]}"></label>`).join("");
+}
 const $ = (s, el = document) => el.querySelector(s);
 let state = null, range = 600, sensorNames = {}, channelNames = {};
 const cards = new Map();
@@ -229,8 +275,8 @@ function makeOpts(el, series, yLabel) {
     series: [{}, ...series.map((s, i) => ({ label: s.label, stroke: COLORS[i % COLORS.length], width: 1.6, spanGaps: true,
       value: (u, v) => v == null ? "–" : v.toFixed(yLabel === "%" ? 0 : 1) + (yLabel === "%" ? "%" : "°") }))],
     axes: [
-      { stroke: "#8b93a3", grid: { stroke: "#2a2f3a" } },
-      { stroke: "#8b93a3", grid: { stroke: "#2a2f3a" }, values: (u, v) => v.map(x => x + (yLabel === "%" ? "%" : "°")) },
+      { stroke: themeColors(theme).muted, grid: { stroke: themeColors(theme).line } },
+      { stroke: themeColors(theme).muted, grid: { stroke: themeColors(theme).line }, values: (u, v) => v.map(x => x + (yLabel === "%" ? "%" : "°")) },
     ],
     legend: { live: true },
   };
@@ -273,6 +319,10 @@ document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => {
 });
 
 $("#toggleUnused").onclick = () => { showUnused = !showUnused; if (state) render(state); };
+$("#themeReset").onclick = () => {
+  const preset = theme.preset === "custom" ? "freedom" : theme.preset;
+  applyTheme({ preset, header: THEMES[preset].header, colors: {} }); renderThemeEditor(); saveTheme();
+};
 $("#calAll").onclick = () => {
   if (confirm("Calibrate every fan? Each one is run to 100%, slowed until it stops, then restarted. " +
               "It takes about a minute per fan and will be loud for a bit. Best done while the PC is idle."))
@@ -309,6 +359,7 @@ $("#openSettings").onclick = async () => {
   });
   try { $("#autoStart").checked = (await (await fetch("/api/autostart")).json()).enabled; } catch { }
   saveStatus("Changes save automatically");
+  renderThemeEditor();
   const gpuIds = new Set((state?.sensors || []).filter(x => x.kind === "Gpu").map(x => x.id));
   $("#gpuRow").hidden = !pick(cfg, "gpuFanControl") && !(state?.channels || []).some(c => (c.effectiveSources || []).some(id => gpuIds.has(id)));
   for (const el of form.elements) {
@@ -335,8 +386,21 @@ async function patchSetting(obj) {
     form.querySelectorAll("[data-sp]").forEach(el => { if (document.activeElement !== el) el.value = getPath(lastCfg, el.dataset.sp); });
   } catch (e) { saveStatus("Not saved: " + e.message, "bad"); }
 }
+form.addEventListener("input", (e) => {
+  const k = e.target.dataset?.themeColor;
+  if (!k) return;
+  theme.colors = { ...theme.colors, [k]: e.target.value };
+  if (theme.preset !== "custom") { theme.colors = { ...themeColors(theme) }; theme.preset = "custom"; $("#themePreset").value = "custom"; }
+  applyTheme(theme); saveTheme();
+});
 form.addEventListener("change", async (e) => {
   const el = e.target;
+  if (el.dataset?.themeColor) return;
+  if (el.id === "themePreset") {
+    const t = THEMES[el.value]; if (!t) return;
+    applyTheme({ preset: el.value, header: t.header, colors: {} }); renderThemeEditor(); saveTheme(); return;
+  }
+  if (el.id === "themeHeader") { theme.header = el.value; applyTheme(theme); saveTheme(); return; }
   if (el.dataset.sp) {
     const [k, f] = el.dataset.sp.split(".");
     if (el.value === "") return;
@@ -597,6 +661,7 @@ $("#cfgFile").onchange = async (e) => {
 setInterval(pollUpdate, 1000);
 pollUpdate();
 
+fetch("/api/config").then(r => r.json()).then(cfg => { const t = pick(cfg, "theme"); if (t) applyTheme(t); }).catch(() => { });
 showTab(currentTab);
 connect();
 refreshCharts();
