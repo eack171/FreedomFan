@@ -675,9 +675,9 @@ public sealed class FanManager : BackgroundService
         bool safety = critical || pumpStalled;
         foreach (var ch in AllChannels())
         {
-            if (!_rpmHistory.TryGetValue(ch.Id, out var hist)) _rpmHistory[ch.Id] = hist = new();
-            hist.Add(ch.Rpm ?? 0);
-            if (hist.Count > 120) hist.RemoveAt(0);
+            if (!_rpmHistory.TryGetValue(ch.Id, out var rpmHist)) _rpmHistory[ch.Id] = rpmHist = new();
+            rpmHist.Add(ch.Rpm ?? 0);
+            if (rpmHist.Count > 120) rpmHist.RemoveAt(0);
         }
         if (now.Second % 10 == 0) DetectPumpTach();
         if (safety && (_cal != null || _calQueue.Count > 0))
@@ -710,14 +710,14 @@ public sealed class FanManager : BackgroundService
             // Identify: 100% for 3 s, low for 2 s, 100% for 3 s, then back to normal.
             if (calStatus == null && _identify.TryGetValue(ch.Id, out var idStart))
             {
-                double t = (now - idStart).TotalSeconds;
-                if (t >= 2.2 && t < 3.2 || t >= 4.2 && t < 5.2) WatchOthers(ch.Id, high: t < 3.2);
-                if (safety || t >= 8.5) { _identify.Remove(ch.Id); rt.Output = -1; ConcludeIdentify(ch.Id); }
+                double idT = (now - idStart).TotalSeconds;
+                if (idT >= 2.2 && idT < 3.2 || idT >= 4.0 && idT < 5.0) WatchOthers(ch.Id, high: idT < 3.2);
+                if (safety || idT >= 8.5) { _identify.Remove(ch.Id); rt.Output = -1; ConcludeIdentify(ch.Id); }
                 else
                 {
-                    try { ch.SetDuty(t < 3 || t >= 5 ? 100 : Math.Max(min, 20)); } catch { }
-                    calStatus = t < 3 ? "Identifying: this fan is speeding up to full…"
-                              : t < 5 ? "Identifying: now slowing down…"
+                    try { ch.SetDuty(idT < 3 || idT >= 5 ? 100 : Math.Max(min, 20)); } catch { }
+                    calStatus = idT < 3 ? "Identifying: this fan is speeding up to full…"
+                              : idT < 5 ? "Identifying: now slowing down…"
                               : "Identifying: and back up to full…";
                 }
             }
