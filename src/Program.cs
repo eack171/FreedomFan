@@ -85,6 +85,9 @@ api.MapGet("/history", (FanManager m, int? range) => Results.Ok(m.History.Query(
 api.MapGet("/config", (FanManager m) => Results.Ok(m.GetConfig()));
 api.MapPut("/settings", (FanManager m, AppConfig s) => { m.UpdateSettings(s); return Results.NoContent(); });
 api.MapPut("/channel", (FanManager m, ChannelPatch p) => m.PatchChannel(p) ? Results.NoContent() : Results.NotFound());
+api.MapPost("/calibrate", (FanManager m, string? id) => Results.Ok(new { queued = m.StartCalibration(string.IsNullOrEmpty(id) ? null : id) }));
+api.MapPost("/calibrate/cancel", (FanManager m) => { m.CancelCalibration(); return Results.NoContent(); });
+api.MapGet("/diagnostics", (FanManager m) => Results.Text(m.Diagnostics()));
 api.MapPost("/all/{mode}", (FanManager m, FanMode mode) => { m.SetAllModes(mode); return Results.NoContent(); });
 
 // Live updates: pushes the current state once per poll interval.

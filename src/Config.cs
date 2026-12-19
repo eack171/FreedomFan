@@ -30,17 +30,51 @@ public sealed class ChannelConfig
     public string? SourceSensorId { get; set; }
     /// <summary>Lowest duty the app will ever command (except System). Pumps are clamped to at least 30.</summary>
     public float? MinPercent { get; set; }
-    /// <summary>Auto curve used until the learning controller lands.</summary>
+    /// <summary>Optional custom Auto curve. When null, Auto uses the idle/max setpoints.</summary>
     public List<CurvePoint>? Curve { get; set; }
+    /// <summary>Result of the last Calibrate run, if any.</summary>
+    public CalibrationResult? Calibration { get; set; }
+}
+
+public sealed class CalibrationResult
+{
+    public DateTime When { get; set; }
+    public int? MaxRpm { get; set; }
+    /// <summary>Highest duty at which the fan was seen stopped (null = never stopped, even at the lowest duty tested).</summary>
+    public float? StopsAtPercent { get; set; }
+    /// <summary>Lowest duty that got it spinning again from a stop.</summary>
+    public float? StartsAtPercent { get; set; }
+    public List<RpmPoint> Points { get; set; } = new();
+}
+
+public sealed class RpmPoint
+{
+    public float Percent { get; set; }
+    public int? Rpm { get; set; }
+}
+
+/// <summary>Auto setpoints for one kind of sensor.</summary>
+public sealed class Setpoint
+{
+    /// <summary>At or below this, Auto runs fans at their minimum (quiet).</summary>
+    public float IdleC { get; set; }
+    /// <summary>Auto reaches 100% here. It's the temperature Auto works to stay under.</summary>
+    public float MaxC { get; set; }
 }
 
 public sealed class AppConfig
 {
     public int PollMs { get; set; } = 1000;
 
-    public float CpuCriticalC { get; set; } = 90;
-    public float GpuCriticalC { get; set; } = 87;
-    public float LiquidCriticalC { get; set; } = 55;
+    // Auto setpoints by sensor type. Fans sit at minimum at/below Idle and scale up to 100% at Max.
+    public Setpoint Cpu { get; set; } = new() { IdleC = 50, MaxC = 85 };
+    public Setpoint Gpu { get; set; } = new() { IdleC = 50, MaxC = 80 };
+    public Setpoint Liquid { get; set; } = new() { IdleC = 30, MaxC = 42 };
+    /// <summary>Used when a fan follows some other sensor (board, SSD...).</summary>
+    public Setpoint Other { get; set; } = new() { IdleC = 40, MaxC = 70 };
+
+    /// <summary>Emergency: any sensor this far above its Max forces every fan to 100%, in every mode but System.</summary>
+    public float EmergencyMarginC { get; set; } = 5;
 
     /// <summary>Max change in duty per second, up and down. Slow-down is gentler so fans don't hunt.</summary>
     public float RampUpPerSec { get; set; } = 10;

@@ -8,11 +8,11 @@ public sealed record SensorDto(string Id, string Name, string Kind, float? Value
 public sealed record ChannelDto(
     string Id, string Name, string Mode, bool Controllable, bool IsPump,
     float? Duty, int? Rpm, float ManualPercent, string? SourceSensorId, string? EffectiveSource,
-    float MinPercent, string? Override);
+    float MinPercent, string? Override, CalibrationResult? Calibration, string? CalibrationStatus);
 public sealed record DeviceDto(string Name, string? Info, string? Error);
 public sealed record StateDto(
     long Time, List<SensorDto> Sensors, List<ChannelDto> Channels,
-    List<string> Alerts, List<DeviceDto> Devices, bool SafetyActive);
+    List<string> Alerts, List<DeviceDto> Devices, bool SafetyActive, bool Calibrating);
 
 public sealed class ChannelPatch
 {
@@ -29,7 +29,7 @@ public sealed class ChannelPatch
 /// <summary>
 /// The control loop. Each tick: read every sensor, decide each fan's duty, apply the safety layer, write.
 /// Safety rules (all modes except System):
-///   • any CPU/GPU/liquid sensor at or above its critical temp → 100%
+///   • any CPU/GPU/liquid sensor at its Max setpoint + EmergencyMarginC → 100%
 ///   • Kraken pump reports 0 RPM for 3 s → every app-controlled fan to 100%
 ///   • a fan's Auto source sensor stops reporting → that fan to 100%
 /// On shutdown every fan is handed back to the BIOS / Kraken firmware.
@@ -57,6 +57,23 @@ public sealed class FanManager : BackgroundService
         public DateTime? ZeroRpmSince;
     }
 
+    // ---------- calibration ----------
+    // One fan at a time: spin to 100% for max RPM, step down to find where it stops, then step up
+    // from the stop to find where it restarts. Minimum speed becomes "starts at" + 5%.
+    enum CalPhase { Max, Down, Up }
+    sealed class CalJob
+    {
+        public required string Id;
+        public CalPhase Phase = CalPhase.Max;
+        public float Duty = 100;
+        public DateTime StepStart;
+        public CalibrationResult Result = new();
+    }
+    readonly Queue<string> _calQueue = new();
+    CalJob? _cal;
+    string? _calMessage;
+    const double MaxSettleSec = 7, StepSettleSec = 4;
+
     public FanManager(AppConfig cfg, ILogger<FanManager> log) { _cfg = cfg; _log = log; }
 
     // ---------- public API used by the web endpoints ----------
@@ -71,14 +88,58 @@ public sealed class FanManager : BackgroundService
         lock (_lock)
         {
             _cfg.PollMs = Math.Clamp(s.PollMs, 500, 5000);
-            _cfg.CpuCriticalC = Math.Clamp(s.CpuCriticalC, 60, 100);
-            _cfg.GpuCriticalC = Math.Clamp(s.GpuCriticalC, 60, 100);
-            _cfg.LiquidCriticalC = Math.Clamp(s.LiquidCriticalC, 40, 60);
+            _cfg.Cpu = Clean(s.Cpu, 30, 95);
+            _cfg.Gpu = Clean(s.Gpu, 30, 95);
+            _cfg.Liquid = Clean(s.Liquid, 25, 50);
+            _cfg.Other = Clean(s.Other, 25, 95);
+            foreach (var r in _rt.Values) r.AutoTarget = -1;
             _cfg.RampUpPerSec = Math.Clamp(s.RampUpPerSec, 1, 100);
             _cfg.RampDownPerSec = Math.Clamp(s.RampDownPerSec, 0.5f, 100);
             _cfg.HysteresisC = Math.Clamp(s.HysteresisC, 0, 10);
             _cfg.AllowUnknownKraken = s.AllowUnknownKraken;
             ConfigStore.Save(_cfg);
+        }
+    }
+
+    static Setpoint Clean(Setpoint? sp, float lo, float hi)
+    {
+        sp ??= new Setpoint { IdleC = lo, MaxC = hi };
+        float idle = Math.Clamp(sp.IdleC, lo, hi - 3);
+        float max = Math.Clamp(sp.MaxC, idle + 3, hi);
+        return new Setpoint { IdleC = idle, MaxC = max };
+    }
+
+    /// <summary>Queue one fan (or all controllable fans when id is null) for calibration.</summary>
+    public int StartCalibration(string? id)
+    {
+        lock (_lock)
+        {
+            var ids = AllChannels().Where(c => c.Controllable && (id == null || c.Id == id)).Select(c => c.Id).ToList();
+            foreach (var x in ids)
+                if (_cal?.Id != x && !_calQueue.Contains(x)) _calQueue.Enqueue(x);
+            _calMessage = null;
+            return ids.Count;
+        }
+    }
+
+    public void CancelCalibration()
+    {
+        lock (_lock) { _calQueue.Clear(); _cal = null; _calMessage = "Calibration cancelled."; }
+    }
+
+    public string Diagnostics()
+    {
+        lock (_lock)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"FanPilot {typeof(FanManager).Assembly.GetName().Version} on {Environment.OSVersion}");
+            sb.AppendLine("NZXT processes: " + string.Join(", ", KrakenBackend.NzxtProcesses()));
+            sb.AppendLine(KrakenBackend.HidReport());
+            if (_kraken != null) sb.AppendLine($"Kraken: connected={_kraken.Connected} pid={_kraken.ProductId:X4} fw={_kraken.Firmware} error={_kraken.Error}");
+            foreach (var e in _deviceErrors) sb.AppendLine("Startup error: " + e);
+            foreach (var ch in AllChannels()) sb.AppendLine($"Channel {ch.Id} '{ch.DefaultName}' controllable={ch.Controllable} rpm={ch.Rpm} duty={ch.DutyPercent}");
+            foreach (var se in AllSensors()) sb.AppendLine($"Sensor {se.Id} '{se.Name}' {se.Kind} {se.ValueC}");
+            return sb.ToString();
         }
     }
 
@@ -217,14 +278,9 @@ public sealed class FanManager : BackgroundService
         foreach (var s in sensors)
         {
             if (s.ValueC is not float v) continue;
-            float limit = s.Kind switch
-            {
-                SensorKind.Cpu => _cfg.CpuCriticalC,
-                SensorKind.Gpu => _cfg.GpuCriticalC,
-                SensorKind.Liquid => _cfg.LiquidCriticalC,
-                _ => float.MaxValue
-            };
-            if (v >= limit) { critical = true; alerts.Add($"{s.Name} at {v:0.0} °C (critical {limit:0} °C): fans forced to 100%."); }
+            if (s.Kind == SensorKind.Other) continue;
+            float limit = SetpointFor(s.Kind).MaxC + _cfg.EmergencyMarginC;
+            if (v >= limit) { critical = true; alerts.Add($"{s.Name} at {v:0.0} °C, {_cfg.EmergencyMarginC:0} °C over its Max setpoint: all fans forced to 100%."); }
         }
 
         bool pumpStalled = false;
@@ -246,6 +302,18 @@ public sealed class FanManager : BackgroundService
                        "). Quit it from the tray or Task Manager so it doesn't fight FanPilot over the Kraken.");
 
         bool safety = critical || pumpStalled;
+        if (safety && (_cal != null || _calQueue.Count > 0))
+        {
+            _calQueue.Clear(); _cal = null;
+            _calMessage = "Calibration stopped by a safety override. Run it again once temps are normal.";
+        }
+        if (_cal == null && _calQueue.Count > 0)
+        {
+            var next = _calQueue.Dequeue();
+            if (AllChannels().Any(c => c.Id == next && c.Controllable))
+                _cal = new CalJob { Id = next, StepStart = now };
+        }
+        if (_calMessage != null) alerts.Add(_calMessage);
 
         // --- per-channel control ---
         var chDtos = new List<ChannelDto>();
@@ -257,8 +325,15 @@ public sealed class FanManager : BackgroundService
             if (ch.IsPump) min = Math.Max(min, 30);
             string? src = cc.SourceSensorId ?? DefaultSource(ch, sensors);
             string? overrideReason = null;
+            string? calStatus = _cal?.Id == ch.Id ? CalStep(ch, cc, now)
+                              : _calQueue.Contains(ch.Id) ? "Waiting to calibrate…" : null;
 
-            if (!ch.Controllable || cc.Mode == FanMode.System)
+            if (calStatus != null)
+            {
+                // Calibration owns this fan right now (CalStep already set its duty).
+                rt.AutoTarget = -1;
+            }
+            else if (!ch.Controllable || cc.Mode == FanMode.System)
             {
                 if (ch.Controllable) ch.ReleaseToSystem();
                 rt.Output = -1; rt.AutoTarget = -1;
@@ -266,7 +341,7 @@ public sealed class FanManager : BackgroundService
             else
             {
                 float target;
-                if (safety) { target = 100; overrideReason = critical ? "Critical temperature" : "Pump stopped"; }
+                if (safety) { target = 100; overrideReason = critical ? "Over max temperature" : "Pump stopped"; }
                 else if (cc.Mode == FanMode.Manual) target = Math.Max(cc.ManualPercent, min);
                 else if (src == null || !values.TryGetValue(src, out var sv) || sv is not float temp)
                 {
@@ -287,7 +362,8 @@ public sealed class FanManager : BackgroundService
 
             chDtos.Add(new ChannelDto(
                 ch.Id, Name(ch), (ch.Controllable ? cc.Mode : FanMode.System).ToString(), ch.Controllable, ch.IsPump,
-                ch.DutyPercent, ch.Rpm, cc.ManualPercent, cc.SourceSensorId, src, min, overrideReason));
+                ch.DutyPercent, ch.Rpm, cc.ManualPercent, cc.SourceSensorId, src, min, overrideReason,
+                cc.Calibration, calStatus));
         }
 
         // --- snapshot + history ---
@@ -306,7 +382,7 @@ public sealed class FanManager : BackgroundService
 
         State = new StateDto(t,
             sensors.Select(s => new SensorDto(s.Id, s.Name, s.Kind.ToString(), s.ValueC)).ToList(),
-            chDtos, alerts.Distinct().ToList(), devices, safety);
+            chDtos, alerts.Distinct().ToList(), devices, safety, _cal != null || _calQueue.Count > 0);
     }
 
     string Name(IFanChannel ch) => _cfg.Channels.TryGetValue(ch.Id, out var c) && c.Name != null ? c.Name : ch.DefaultName;
@@ -322,28 +398,94 @@ public sealed class FanManager : BackgroundService
     static SensorKind KindOf(string id, List<ITempSensor> sensors) =>
         sensors.FirstOrDefault(s => s.Id == id)?.Kind ?? SensorKind.Other;
 
-    static readonly List<CurvePoint> LiquidCurve = new()
+    Setpoint SetpointFor(SensorKind k) => k switch
     {
-        new() { TempC = 28, Percent = 0 }, new() { TempC = 34, Percent = 50 },
-        new() { TempC = 40, Percent = 80 }, new() { TempC = 45, Percent = 100 },
-    };
-    static readonly List<CurvePoint> CpuCurve = new()
-    {
-        new() { TempC = 45, Percent = 0 }, new() { TempC = 60, Percent = 40 },
-        new() { TempC = 75, Percent = 70 }, new() { TempC = 85, Percent = 100 },
+        SensorKind.Cpu => _cfg.Cpu,
+        SensorKind.Gpu => _cfg.Gpu,
+        SensorKind.Liquid => _cfg.Liquid,
+        _ => _cfg.Other,
     };
 
     /// <summary>
-    /// Temporary Auto: a curve with hysteresis (the learning controller replaces this in a later milestone).
+    /// Auto: minimum speed at/below the Idle setpoint, rising to 100% at the Max setpoint.
+    /// The rise is eased (gentle just above idle, steeper near max) so fans stay quiet for small bumps.
     /// Raises immediately; only lowers once the temp has fallen HysteresisC below where it last raised.
+    /// (The learning controller will later aim for these same setpoints.)
     /// </summary>
     float AutoTarget(ChannelConfig cc, Runtime rt, float temp, float min, SensorKind kind)
     {
-        var curve = cc.Curve ?? (kind == SensorKind.Liquid ? LiquidCurve : CpuCurve);
-        float want = Math.Max(min, Interp(curve, temp));
+        float want;
+        if (cc.Curve is { Count: >= 2 }) want = Math.Max(min, Interp(cc.Curve, temp));
+        else
+        {
+            var sp = SetpointFor(kind);
+            float x = Math.Clamp((temp - sp.IdleC) / Math.Max(1, sp.MaxC - sp.IdleC), 0, 1);
+            want = min + (100 - min) * (0.4f * x + 0.6f * x * x);
+        }
         if (rt.AutoTarget < 0 || want >= rt.AutoTarget) { rt.AutoTarget = want; rt.RaisedAtTemp = temp; }
         else if (temp <= rt.RaisedAtTemp - _cfg.HysteresisC) { rt.AutoTarget = want; rt.RaisedAtTemp = temp; }
         return rt.AutoTarget;
+    }
+
+    /// <summary>Advances the calibration state machine for the fan being calibrated. Returns a status line.</summary>
+    string CalStep(IFanChannel ch, ChannelConfig cc, DateTime now)
+    {
+        var job = _cal!;
+        float floor = ch.IsPump ? Math.Max(cc.MinPercent ?? 50, 30) : 0;
+        double settle = job.Phase == CalPhase.Max ? MaxSettleSec : StepSettleSec;
+
+        ch.SetDuty(job.Duty);
+        if ((now - job.StepStart).TotalSeconds < settle)
+            return $"Calibrating: {job.Duty:0}% → {ch.Rpm?.ToString() ?? "–"} RPM";
+
+        int? rpm = ch.Rpm;
+        job.Result.Points.Add(new RpmPoint { Percent = job.Duty, Rpm = rpm });
+        job.StepStart = now;
+
+        switch (job.Phase)
+        {
+            case CalPhase.Max:
+                if (rpm is null or 0) return FinishCal(ch, cc, "no RPM signal at 100%, so it can't be calibrated (no tach wire, or nothing plugged in).");
+                job.Result.MaxRpm = rpm;
+                job.Phase = CalPhase.Down; job.Duty = 90;
+                break;
+
+            case CalPhase.Down:
+                if (rpm == 0 && !ch.IsPump)
+                {
+                    job.Result.StopsAtPercent = job.Duty;
+                    job.Phase = CalPhase.Up; job.Duty = Math.Min(100, job.Duty + 2);
+                }
+                else if (job.Duty <= floor) return FinishCal(ch, cc, null);
+                else job.Duty = Math.Max(floor, job.Duty - 10);
+                break;
+
+            case CalPhase.Up:
+                if (rpm > 0) { job.Result.StartsAtPercent = job.Duty; return FinishCal(ch, cc, null); }
+                if (job.Duty >= 100) return FinishCal(ch, cc, "it never restarted. Check the fan.");
+                job.Duty = Math.Min(100, job.Duty + 2);
+                break;
+        }
+        return $"Calibrating: {job.Duty:0}% …";
+    }
+
+    string FinishCal(IFanChannel ch, ChannelConfig cc, string? failure)
+    {
+        var name = Name(ch);
+        var r = _cal!.Result;
+        _cal = null;
+        _rt[ch.Id].Output = -1;
+        if (failure != null) { _calMessage = $"{name}: {failure}"; return "Calibration failed"; }
+
+        r.When = DateTime.Now;
+        cc.Calibration = r;
+        if (r.StartsAtPercent is float start)
+            cc.MinPercent = Math.Min(100, start + 5);   // a little margin so it never stalls
+        else if (!ch.IsPump && r.StopsAtPercent == null)
+            cc.MinPercent = 0;                          // still spinning at 0%: it has its own minimum speed
+        ConfigStore.Save(_cfg);
+        _calMessage = null;
+        return "Calibrated";
     }
 
     static float Interp(List<CurvePoint> c, float t)

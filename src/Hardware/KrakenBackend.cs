@@ -15,7 +15,7 @@ namespace FanPilot.Hardware;
 ///
 /// The Kraken only understands liquid-temperature curves, so a "fixed" duty is sent as a curve.
 /// FanPilot uses that on purpose: every curve it sends is flat at the requested duty but ramps to
-/// 100% near the critical liquid temperature. If FanPilot crashes or is killed, the cooler's own
+/// 100% near the emergency liquid temperature (liquid Max + margin). If FanPilot crashes or is killed, the cooler's own
 /// firmware still enforces that safety ramp.
 ///
 /// IMPORTANT: NZXT CAM must be closed. CAM holds the device and blocks other software.
@@ -167,6 +167,21 @@ public sealed class KrakenBackend : IHardwareBackend
         catch { return new(); }
     }
 
+    /// <summary>Every NZXT HID interface Windows reports, for the "Copy diagnostics" button.</summary>
+    public static string HidReport()
+    {
+        try
+        {
+            var all = DeviceList.Local.GetHidDevices(NzxtVid).ToList();
+            if (all.Count == 0) return "NZXT HID devices: none";
+            return "NZXT HID devices:\n" + string.Join("\n", all.Select(d =>
+                $"  pid=0x{d.ProductID:X4} rel={d.ReleaseNumberBcd:X4} name='{SafeName(d)}' " +
+                $"in={SafeLen(d.GetMaxInputReportLength)} out={SafeLen(d.GetMaxOutputReportLength)} " +
+                $"feat={SafeLen(d.GetMaxFeatureReportLength)} path={d.DevicePath}"));
+        }
+        catch (Exception ex) { return "NZXT HID devices: error " + ex.Message; }
+    }
+
     static int SafeLen(Func<int> f) { try { return f(); } catch { return 0; } }
 
     public void Update()
@@ -201,7 +216,8 @@ public sealed class KrakenBackend : IHardwareBackend
     /// <summary>40-point liquid-temp curve: flat at duty, then ramps to 100% over the last 7 °C before critical.</summary>
     internal void SendSafetyCurve(byte channel, float duty)
     {
-        float crit = _cfg().LiquidCriticalC;
+        var c = _cfg();
+        float crit = Math.Clamp(c.Liquid.MaxC + c.EmergencyMarginC, 40, 60);
         var msg = new byte[4 + 40];
         msg[0] = 0x72; msg[1] = channel;
         for (int i = 0; i < 40; i++)

@@ -31,7 +31,11 @@ function render(s) {
   s.sensors.forEach(x => sensorNames[x.id] = x.name);
   s.channels.forEach(c => channelNames[c.id] = c.name);
   if (firstState) { firstState = false; refreshCharts(); }
-  if (s.safetyActive) setStatus("Safety override active", "bad"); else setStatus("Live", "ok");
+  if (s.safetyActive) setStatus("Safety override active", "bad");
+  else if (s.calibrating) setStatus("Calibrating", "ok");
+  else setStatus("Live", "ok");
+  $("#calAll").hidden = s.calibrating;
+  $("#calCancel").hidden = !s.calibrating;
 
   $("#alerts").innerHTML = s.alerts.map(a => `<div class="alert">${esc(a)}</div>`).join("");
 
@@ -85,6 +89,14 @@ function renderFan(c) {
   }
   const min = $(".min", el);
   if (document.activeElement !== min) min.value = c.minPercent;
+
+  $(".calStatus", el).textContent = c.calibrationStatus || "";
+  $(".calBtn", el).disabled = !c.controllable || !!c.calibrationStatus;
+  const cal = c.calibration;
+  $(".calInfo", el).textContent = !cal ? "Not calibrated"
+    : [cal.maxRpm ? `Max ${cal.maxRpm} RPM` : null,
+       cal.startsAtPercent != null ? `starts at ${Math.round(cal.startsAtPercent)}%`
+         : cal.stopsAtPercent == null && !c.isPump ? "never stops" : null].filter(Boolean).join(" · ");
 }
 
 function createCard(c) {
@@ -98,6 +110,8 @@ function createCard(c) {
     <div class="row autoRow"><label>Follows</label><select class="source"></select></div>
     <div class="note sysNote"></div>
     <div class="row"><label>Minimum</label><input type="number" class="min" min="0" max="100" step="1" style="width:70px"><span class="note">%</span></div>
+    <div class="calStatus"></div>
+    <div class="fan-foot"><span class="calInfo"></span><button class="ghost small calBtn">Calibrate</button></div>
     <div class="badge"></div>`;
   $("#fans").appendChild(el);
   const card = { el, editingName: false };
@@ -114,6 +128,7 @@ function createCard(c) {
     patch(e.target.value ? { id: c.id, sourceSensorId: e.target.value } : { id: c.id, clearSource: true });
 
   $(".min", el).onchange = (e) => patch({ id: c.id, minPercent: +e.target.value });
+  $(".calBtn", el).onclick = () => send("POST", "/api/calibrate?id=" + encodeURIComponent(c.id)).catch(console.error);
 
   const name = $(".fan-name", el);
   name.onclick = () => {
@@ -186,9 +201,27 @@ document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => {
   if (confirm(`Switch every fan to ${b.dataset.all}?`)) send("POST", `/api/all/${b.dataset.all}`).catch(console.error);
 });
 
+$("#calAll").onclick = () => {
+  if (confirm("Calibrate every fan? Each one is run to 100%, slowed until it stops, then restarted. " +
+              "It takes about a minute per fan and will be loud for a bit. Best done while the PC is idle."))
+    send("POST", "/api/calibrate").catch(console.error);
+};
+$("#calCancel").onclick = () => send("POST", "/api/calibrate/cancel").catch(console.error);
+
+$("#copyDiag").onclick = async () => {
+  const text = await (await fetch("/api/diagnostics")).text();
+  try { await navigator.clipboard.writeText(text); alert("Diagnostics copied. Paste them into the chat."); }
+  catch { prompt("Copy this:", text); }
+};
+
 const dlg = $("#settings"), form = $("#settingsForm");
+let lastCfg = null;
+const getPath = (o, p) => p.split(".").reduce((a, k) => a?.[k], o);
 $("#openSettings").onclick = async () => {
   const cfg = await (await fetch("/api/config")).json();
+  lastCfg = cfg;
+  form.querySelectorAll("[data-sp]").forEach(el => el.value = getPath(cfg, el.dataset.sp));
+  $("#marginNote").textContent = cfg.emergencyMarginC;
   for (const el of form.elements) {
     if (!el.name) continue;
     if (el.type === "checkbox") el.checked = !!cfg[el.name]; else el.value = cfg[el.name];
@@ -197,11 +230,15 @@ $("#openSettings").onclick = async () => {
 };
 dlg.addEventListener("close", async () => {
   if (dlg.returnValue !== "save") return;
-  const body = {};
+  const body = { ...lastCfg };
   for (const el of form.elements) {
     if (!el.name) continue;
     body[el.name] = el.type === "checkbox" ? el.checked : +el.value;
   }
+  form.querySelectorAll("[data-sp]").forEach(el => {
+    const [k, f] = el.dataset.sp.split(".");
+    body[k] = { ...body[k], [f]: +el.value };
+  });
   await send("PUT", "/api/settings", body).catch(err => alert("Couldn't save: " + err.message));
 });
 
