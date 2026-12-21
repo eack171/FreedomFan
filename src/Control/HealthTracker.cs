@@ -23,6 +23,7 @@ public sealed class HealthTracker
     sealed class FanData
     {
         public string? BaselineFrom { get; set; }                        // yyyy-MM-dd; null = first recorded day
+        public int BaselineDayStops { get; set; }                        // stops already counted that day when "I cleaned it" was pressed
         // "I know about it": the warning is set aside until something gets worse
         public DateTime? AckedAt { get; set; }
         public int AckStops { get; set; }                                // total stops recorded when acknowledged
@@ -100,6 +101,7 @@ public sealed class HealthTracker
         {
             if (!_fans.TryGetValue(id, out var fan)) return;
             fan.BaselineFrom = Today(DateTime.Now);
+            fan.BaselineDayStops = fan.Days.TryGetValue(fan.BaselineFrom, out var today) ? today.Stops : 0;
             fan.AckedAt = null; fan.AckChange = null; fan.AckStops = 0;   // fresh start
             _dirty = true;
         }
@@ -178,7 +180,11 @@ public sealed class HealthTracker
             var weekAgo = Today(DateTime.Now.AddDays(-RecentDays));
             var recent = days.Where(d => string.CompareOrdinal(d.Key, weekAgo) > 0).ToList();
             double runWeek = recent.Sum(d => d.Value.RunSeconds) / 3600;
-            int stopsWeek = recent.Sum(d => d.Value.Stops);
+            // after "I cleaned it", only stops since then count
+            int StopsAfterReset(KeyValuePair<string, DayStats> d) => fan.BaselineFrom is not string bf ? d.Value.Stops
+                : string.CompareOrdinal(d.Key, bf) < 0 ? 0
+                : d.Key == bf ? Math.Max(0, d.Value.Stops - fan.BaselineDayStops) : d.Value.Stops;
+            int stopsWeek = recent.Sum(StopsAfterReset);
 
             // the step this fan spends most of its time at gives the steadiest comparison
             var stepTotals = new Dictionary<int, int>();
@@ -213,7 +219,9 @@ public sealed class HealthTracker
 
             string status, level;
             if (stopsWeek > 0) { status = $"Stopped unexpectedly {stopsWeek} time{(stopsWeek == 1 ? "" : "s")} this week. Check its cable{(isPump ? "" : " and that nothing is blocking it")}."; level = "bad"; }
-            else if (change is null) { status = baseDays.Count < BaselineDays ? $"Learning what's normal for this fan ({baseDays.Count} of {BaselineDays} days)" : "Collecting data"; level = "info"; }
+            else if (change is null) { status = baseDays.Count < BaselineDays
+                ? (fan.BaselineFrom != null ? $"Fresh start after cleaning: learning its new normal ({baseDays.Count} of {BaselineDays} days)" : $"Learning what's normal for this fan ({baseDays.Count} of {BaselineDays} days)")
+                : "Collecting data"; level = "info"; }
             else if (change <= -12) { status = isPump ? "Running noticeably slower than it used to. Check the pump's power cable." : "Noticeably slower than it used to be. Clean it (and the dust filter), or the fan may be wearing out."; level = "bad"; }
             else if (change <= -5) { status = isPump ? "A little slower than it used to be." : "A little slower than it used to be. Probably dust: a clean should help."; level = "warn"; }
             else { status = isPump ? "Running at its normal speed." : "Running at its normal speed: no sign of dust or wear."; level = "ok"; }
@@ -222,7 +230,7 @@ public sealed class HealthTracker
             bool acked = false;
             if (fan.AckedAt is DateTime ackAt && level is "warn" or "bad")
             {
-                int stopsNow = days.Sum(d => d.Value.Stops);
+                int stopsNow = days.Sum(d => d.Value.Stops);   // compared with the same total taken when acknowledged
                 bool worse = stopsNow > fan.AckStops || (change is double ch && fan.AckChange is double ac && ch < ac - 3)
                              || (change is double && fan.AckChange is null && level == "bad" && stopsWeek == 0);
                 if (!worse) acked = true;
