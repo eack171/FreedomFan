@@ -894,8 +894,8 @@ public sealed class FanManager : BackgroundService
             {
                 var rep = _health.Report(ch.Id, ch.IsPump);
                 var before = _healthLevel.GetValueOrDefault(ch.Id);
-                _healthLevel[ch.Id] = rep.Level;
-                if (rep.Level == "bad" && before != "bad" && before != null)
+                _healthLevel[ch.Id] = rep.Acknowledged ? "ack" : rep.Level;
+                if (rep.Level == "bad" && !rep.Acknowledged && before != "bad" && before != null)
                     Notify("health:" + ch.Id, $"{Name(ch)} needs attention", rep.Status, TimeSpan.FromDays(1));
             }
         }

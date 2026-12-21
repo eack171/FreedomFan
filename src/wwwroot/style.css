@@ -403,3 +403,7 @@ dialog.setup-dlg { width: min(720px, 94vw); padding: 0; }
 .su-fans { display: grid; gap: 8px; }
 .su-fan { display: grid; grid-template-columns: 1fr 120px auto auto; gap: 10px; align-items: center; }
 .su-name { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+
+.health-card.lvl-ack { border-left-color: var(--muted); }
+.lvl-ack .hc-chip { color: var(--muted); }
+.hc-btns { display: flex; gap: 6px; align-items: center; white-space: nowrap; }

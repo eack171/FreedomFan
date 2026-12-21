@@ -23,6 +23,10 @@ public sealed class HealthTracker
     sealed class FanData
     {
         public string? BaselineFrom { get; set; }                        // yyyy-MM-dd; null = first recorded day
+        // "I know about it": the warning is set aside until something gets worse
+        public DateTime? AckedAt { get; set; }
+        public int AckStops { get; set; }                                // total stops recorded when acknowledged
+        public double? AckChange { get; set; }                           // speed change % when acknowledged
         public SortedDictionary<string, DayStats> Days { get; set; } = new();
     }
     sealed class Steady { public int Step = -1; public DateTime Since; }
@@ -96,6 +100,34 @@ public sealed class HealthTracker
         {
             if (!_fans.TryGetValue(id, out var fan)) return;
             fan.BaselineFrom = Today(DateTime.Now);
+            fan.AckedAt = null; fan.AckChange = null; fan.AckStops = 0;   // fresh start
+            _dirty = true;
+        }
+        Save();
+    }
+
+    /// <summary>Acknowledge this fan's current warning. It comes back only if the fan gets worse
+    /// (stops again, or slows down a further 3%).</summary>
+    public void Acknowledge(string id, bool isPump)
+    {
+        var rep = Report(id, isPump);
+        lock (_lock)
+        {
+            if (!_fans.TryGetValue(id, out var fan)) return;
+            fan.AckedAt = DateTime.Now;
+            fan.AckStops = fan.Days.Values.Sum(d => d.Stops);
+            fan.AckChange = rep.ChangePercent;
+            _dirty = true;
+        }
+        Save();
+    }
+
+    public void Unacknowledge(string id)
+    {
+        lock (_lock)
+        {
+            if (!_fans.TryGetValue(id, out var fan)) return;
+            fan.AckedAt = null; fan.AckChange = null; fan.AckStops = 0;
             _dirty = true;
         }
         Save();
@@ -131,7 +163,8 @@ public sealed class HealthTracker
 
     public sealed record TrendPoint(string Day, int Rpm);
     public sealed record FanHealth(string Id, string Status, string Level, double? ChangePercent, int DaysTracked,
-        string? Since, double RunHoursWeek, int StopsWeek, int? Step, List<TrendPoint> Trend, string? BaselineFrom);
+        string? Since, double RunHoursWeek, int StopsWeek, int? Step, List<TrendPoint> Trend, string? BaselineFrom,
+        bool Acknowledged = false, string? AcknowledgedOn = null, bool CanAcknowledge = false);
 
     /// <summary>Plain-language health for one fan.</summary>
     public FanHealth Report(string id, bool isPump)
@@ -185,7 +218,17 @@ public sealed class HealthTracker
             else if (change <= -5) { status = isPump ? "A little slower than it used to be." : "A little slower than it used to be. Probably dust: a clean should help."; level = "warn"; }
             else { status = isPump ? "Running at its normal speed." : "Running at its normal speed: no sign of dust or wear."; level = "ok"; }
 
-            return new(id, status, level, change, days.Count, days[0].Key, Math.Round(runWeek, 1), stopsWeek, mainStep, trend, fan.BaselineFrom);
+            // An acknowledged warning stays set aside while nothing gets worse.
+            bool acked = false;
+            if (fan.AckedAt is DateTime ackAt && level is "warn" or "bad")
+            {
+                int stopsNow = days.Sum(d => d.Value.Stops);
+                bool worse = stopsNow > fan.AckStops || (change is double ch && fan.AckChange is double ac && ch < ac - 3)
+                             || (change is double && fan.AckChange is null && level == "bad" && stopsWeek == 0);
+                if (!worse) acked = true;
+            }
+            return new(id, status, level, change, days.Count, days[0].Key, Math.Round(runWeek, 1), stopsWeek, mainStep, trend, fan.BaselineFrom,
+                acked, acked ? fan.AckedAt!.Value.ToString("d MMM") : null, level is "warn" or "bad");
         }
     }
 }

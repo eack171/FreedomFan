@@ -203,6 +203,9 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   - **Needs attention**: 12% or more slower, or it stopped unexpectedly this week.
 - Each fan also shows a graph of its daily RPM, run time this week and unexpected stops.
   After cleaning or replacing a fan, press **I cleaned it** so the next week becomes its new normal.
+- **Acknowledge** clears a "Check soon" or "Needs attention" flag you already know about (the card shows
+  *Acknowledged* and no more notifications are sent for it). It comes back by itself if the fan gets
+  worse: another unexpected stop, or a further 3% slowdown. *Undo* brings the warning back straight away.
 - The history stays on this PC (`health.json` next to the settings). *Clear health history* deletes it.
 
 ### Start with Windows, updates and backups

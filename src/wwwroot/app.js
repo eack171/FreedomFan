@@ -1089,10 +1089,11 @@ async function pollHealth() {
   if (!h.enabled) { list.innerHTML = `<p class="note">Fan health tracking is off (Settings → Fan health).</p>`; return; }
   list.innerHTML = h.fans.map(f => {
     const x = f.health;
+    const lvl = x.acknowledged ? "ack" : x.level;
     const change = x.changePercent == null ? "–" : (x.changePercent > 0 ? "+" : "") + x.changePercent.toFixed(1) + "%";
-    return `<div class="health-card lvl-${x.level}">
-      <div class="hc-top"><b>${esc(f.name)}</b><span class="hc-chip">${{ ok: "Healthy", warn: "Check soon", bad: "Needs attention", info: "Learning" }[x.level] || ""}</span></div>
-      <div class="hc-status">${esc(x.status)}</div>
+    return `<div class="health-card lvl-${lvl}">
+      <div class="hc-top"><b>${esc(f.name)}</b><span class="hc-chip">${{ ok: "Healthy", warn: "Check soon", bad: "Needs attention", info: "Learning", ack: "Acknowledged" }[lvl] || ""}</span></div>
+      <div class="hc-status">${esc(x.status)}${x.acknowledged ? `<div class="note">Acknowledged ${esc(x.acknowledgedOn)}. It'll be flagged again if this fan gets worse.</div>` : ""}</div>
       <div class="hc-spark">${healthSpark(x.trend)}</div>
       <div class="hc-stats">
         <span title="Speed now compared with when tracking started, at the same settings">Speed vs normal <b>${change}</b></span>
@@ -1100,9 +1101,17 @@ async function pollHealth() {
         <span>Stops this week <b>${x.stopsWeek}</b></span>
       </div>
       <div class="hc-foot"><span class="note">${x.since ? "Tracking since " + esc(x.since) + (x.baselineFrom ? ` · normal reset ${esc(x.baselineFrom)}` : "") + (x.step ? ` · graph: RPM at ${x.step}%` : "") : "No data yet"}</span>
-        ${x.since ? `<button class="ghost small hcReset" data-id="${esc(f.id)}" title="Use the next week as this fan's new normal (after cleaning or replacing it)">I cleaned it</button>` : ""}</div>
+        <span class="hc-btns">
+        ${x.canAcknowledge && !x.acknowledged ? `<button class="ghost small hcAck" data-id="${esc(f.id)}" title="You know about it: clear the flag until this fan gets worse">Acknowledge</button>` : ""}
+        ${x.acknowledged ? `<button class="linkish hcUnack" data-id="${esc(f.id)}" title="Show the warning again">Undo</button>` : ""}
+        ${x.since ? `<button class="ghost small hcReset" data-id="${esc(f.id)}" title="Use the next week as this fan's new normal (after cleaning or replacing it)">I cleaned it</button>` : ""}</span></div>
     </div>`;
   }).join("") || `<p class="note">No fans to show.</p>`;
+  for (const [cls, url] of [[".hcAck", "/api/health/ack"], [".hcUnack", "/api/health/unack"]])
+    list.querySelectorAll(cls).forEach(b => b.onclick = async () => {
+      await send("POST", url + "?id=" + encodeURIComponent(b.dataset.id)).catch(console.error);
+      pollHealth();
+    });
   list.querySelectorAll(".hcReset").forEach(b => b.onclick = async () => {
     await send("POST", "/api/health/reset?id=" + encodeURIComponent(b.dataset.id)).catch(console.error);
     pollHealth();

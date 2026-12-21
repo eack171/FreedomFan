@@ -220,6 +220,13 @@ api.MapGet("/health", (FanManager m) =>
     return Results.Ok(new { enabled = st?.HealthEnabled ?? false, fans });
 });
 api.MapPost("/health/reset", (FanManager m, string id) => { m.Health.ResetBaseline(id); return Results.NoContent(); });
+api.MapPost("/health/ack", (FanManager m, string id) =>
+{
+    var ch = m.State?.Channels.FirstOrDefault(c => c.Id == id);
+    m.Health.Acknowledge(id, ch?.IsPump ?? false);
+    return Results.NoContent();
+});
+api.MapPost("/health/unack", (FanManager m, string id) => { m.Health.Unacknowledge(id); return Results.NoContent(); });
 api.MapPost("/health/clear", (FanManager m) => { m.Health.Clear(); return Results.NoContent(); });
 // The control panel calls this when it opens, so a new version shows up right away.
 api.MapPost("/update/nudge", () => { UpdateChecker.Nudge(); return Results.NoContent(); });
