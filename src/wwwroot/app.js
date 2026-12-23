@@ -1087,7 +1087,9 @@ async function pollHealth() {
   try { h = await (await fetch("/api/health")).json(); } catch { return; }
   const list = $("#healthList");
   if (!h.enabled) { list.innerHTML = `<p class="note">Fan health tracking is off (Settings → Fan health).</p>`; return; }
-  list.innerHTML = h.fans.map(f => {
+  // only fans you see on the Fans tab: not hidden ones, and not empty headers tucked away automatically
+  const shown = h.fans.filter(f => { const c = state?.channels.find(x => x.id === f.id); return c && !c.hidden && !isUnused(c); });
+  list.innerHTML = shown.map(f => {
     const x = f.health;
     const lvl = x.acknowledged ? "ack" : x.level;
     const change = x.changePercent == null ? "–" : (x.changePercent > 0 ? "+" : "") + x.changePercent.toFixed(1) + "%";
