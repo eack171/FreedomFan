@@ -268,6 +268,10 @@ FreedomFan.exe --tray        start in the tray only (used at Windows login)
   - Quit NZXT CAM completely.
   - Then fully power off (switch the PSU off for 30 s), because the Kraken stays powered through normal restarts.
   - If NZXT CAM can't see it either, check the Kraken's USB and SATA power cables.
+- **"Your settings file was damaged":** this is safe start. If the settings file can't be read (for example
+  after a power cut mid-save), Freedom Fan keeps a copy of it (`config.damaged-….json`) and restores the
+  last copy that saved cleanly. If there isn't one, it starts with every fan on BIOS control and asks you to
+  restore a backup or run the setup guide.
 - **A motherboard fan doesn't appear:** send the output of **Copy diagnostics**.
 - **Something failed:** the error is shown where it happened and listed under *Recent errors* in
   Copy diagnostics.

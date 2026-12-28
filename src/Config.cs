@@ -289,7 +289,8 @@ public static class ConfigStore
         {
             if (File.Exists(FilePath))
             {
-                var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), Json) ?? new AppConfig();
+                var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(FilePath), Json)
+                          ?? throw new InvalidDataException("The settings file is empty.");
                 var text = File.ReadAllText(FilePath);
                 if (!text.Contains("\"ConfigVersion\""))
                 {
@@ -319,12 +320,47 @@ public static class ConfigStore
                 return cfg;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Corrupt config: keep a copy and start fresh (all fans in System mode = safe).
-            try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch { }
+            return Recover(ex);
         }
         return new AppConfig();
+    }
+
+    static string LastGoodPath => Path.Combine(Dir, "config.lastgood.json");
+
+    /// <summary>Set when the settings file couldn't be read at startup; shown as a warning in the window.</summary>
+    public static string? LoadProblem { get; private set; }
+
+    /// <summary>
+    /// Safe start: the settings file is damaged (a crash or power cut mid-save, a bad edit). Keep a copy of it,
+    /// then use the last copy that saved cleanly, or else safe defaults (every fan on BIOS control).
+    /// </summary>
+    static AppConfig Recover(Exception why)
+    {
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        try { File.Copy(FilePath, Path.Combine(Dir, $"config.damaged-{stamp}.json"), overwrite: true); } catch { }
+        try
+        {
+            if (File.Exists(LastGoodPath))
+            {
+                var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(LastGoodPath), Json)
+                          ?? throw new InvalidDataException("empty");
+                var when = File.GetLastWriteTime(LastGoodPath);
+                try { Save(cfg); } catch { }
+                LoadProblem = $"Your settings file was damaged ({why.GetType().Name}), so Freedom Fan restored your settings from {when:d MMM, h:mm tt}. "
+                              + "Changes made after that may need redoing.";
+                ErrorLog.Add("Safe start: " + LoadProblem);
+                return cfg;
+            }
+        }
+        catch { }
+        LoadProblem = "Your settings file was damaged and there was no good copy to restore, so Freedom Fan started with safe defaults: "
+                      + "every fan is on BIOS control. Restore a backup in Settings → Updates & backup, or run the setup guide in Settings → General.";
+        ErrorLog.Add("Safe start: " + LoadProblem + $" ({why.Message})");
+        var fresh = new AppConfig { SetupDone = true };   // don't pop the first-run guide over the warning
+        try { Save(fresh); } catch { }
+        return fresh;
     }
 
     public static void Save(AppConfig cfg)
@@ -333,5 +369,7 @@ public static class ConfigStore
         var tmp = FilePath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(cfg, Json));
         File.Move(tmp, FilePath, overwrite: true);
+        // keep a known-good copy for safe start
+        try { File.Copy(FilePath, LastGoodPath, overwrite: true); } catch { }
     }
 }
