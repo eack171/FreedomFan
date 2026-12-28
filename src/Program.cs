@@ -58,6 +58,9 @@ if (!WindowsServiceHelpers.IsWindowsService())
     catch { }
 }
 
+// Before anything reads or writes there: only SYSTEM and administrators may change the settings folder.
+DataFolder.Secure();
+
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
     Args = args,
