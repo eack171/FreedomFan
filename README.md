@@ -240,6 +240,12 @@ FreedomFan.exe --tray        start in the tray only (used at Windows login)
 ```
 
 ## Troubleshooting
+- **⚠ Playing games with FACEIT anti-cheat (e.g. Counter-Strike 2 on FACEIT):** Freedom Fan reaches the
+  motherboard's fan chip through LibreHardwareMonitor's **PawnIO** driver, and FACEIT currently blocks
+  PawnIO (its signing certificate was also used to sign cheat software). This affects every fan tool
+  that uses it, FanControl included, and only PawnIO's developer can fix it. If you play on FACEIT, you'd
+  need to uninstall PawnIO (it's listed in Windows' Apps) and restart, which means Freedom Fan can't
+  control motherboard fans or read the CPU temperature. Other anti-cheats aren't known to have a problem with it.
 - **Kraken not detected / not answering:**
   - Quit NZXT CAM completely.
   - Then fully power off (switch the PSU off for 30 s), because the Kraken stays powered through normal restarts.
