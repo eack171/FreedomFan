@@ -268,3 +268,14 @@ FreedomFan.exe --tray        start in the tray only (used at Windows login)
 Built on [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
 [HidSharp](https://www.zer7.com/software/hidsharp) and [uPlot](https://github.com/leeoniya/uPlot);
 the Kraken protocol is ported from [liquidctl](https://github.com/liquidctl/liquidctl).
+
+## License
+Freedom Fan is released under the [MIT License](LICENSE). Copyright (c) 2026 Eack171.
+
+It's built with these open-source libraries, which keep their own licenses:
+- [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor): MPL-2.0
+- [HidSharp](https://www.zer7.com/software/hidsharp): Apache-2.0
+- [uPlot](https://github.com/leeoniya/uPlot): MIT
+- Microsoft .NET and WebView2: Microsoft's licenses
+- The Kraken USB commands follow the protocol notes in [liquidctl](https://github.com/liquidctl/liquidctl) (GPL-3.0); no liquidctl code is included.
+
