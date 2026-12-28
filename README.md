@@ -231,6 +231,17 @@ when GPU fan control is on or a case fan follows a GPU temperature.
 - Updates are checked against GitHub's published checksum, and anything that isn't a Freedom Fan build
   is refused.
 
+## Security
+- The control panel only listens on this PC (127.0.0.1), and only answers requests addressed to it.
+- Changes need a secret key that only SYSTEM and administrators can read, so websites and ordinary
+  programs can't change your fans.
+- The settings folder (`C:\ProgramData\FreedomFan`) is locked so only SYSTEM and administrators can change
+  it. Anything planted there by a non-admin account (links, or files it owns) is removed at startup.
+- Updates come only from this repository, over HTTPS, and must match the release's checksum and be a
+  Freedom Fan build. Builds aren't code-signed, so Windows shows an "unknown publisher" warning.
+- Fan chip access goes through LibreHardwareMonitor and its PawnIO driver (not the old WinRing0 driver
+  that Windows Defender flags).
+
 ## Command line
 ```
 FreedomFan.exe               open the control panel (starts the fan engine if the service isn't running)
