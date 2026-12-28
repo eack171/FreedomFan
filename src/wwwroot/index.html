@@ -235,6 +235,10 @@
         <label class="check"><input type="checkbox" name="learningEnabled"> Learn from my PC (otherwise Auto uses the setpoint curve only)</label>
         <label>Quiet ↔ Cool <input type="range" name="autoBalance" min="0" max="100" step="5" style="flex:0 1 220px"></label>
         <p class="note">Quiet lets temperatures sit closer to Max; Cool aims for your Idle temperatures.</p>
+        <label>Responsive ↔ Calm <input type="range" name="smoothness" min="0" max="100" step="5" style="flex:0 1 220px"></label>
+        <p class="note">Calm stops fans ramping up and down every time a game or program changes its load: Auto rides out short
+          temperature spikes, holds a speed for a while after raising it, and ignores tiny changes. Responsive follows every
+          change quickly. Either way, fans still speed up straight away when something nears its Max.</p>
       </fieldset>
       <details class="advanced">
         <summary>Advanced</summary>

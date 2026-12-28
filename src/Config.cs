@@ -200,6 +200,10 @@ public sealed class AppConfig
     public float RampDownPerSec { get; set; } = 2;
     /// <summary>Auto won't lower a fan until the source is this many degrees below where it raised it.</summary>
     public float HysteresisC { get; set; } = 2;
+    /// <summary>Auto's calm ↔ responsive setting, 0–100 (100 = calmest). Smooths spiky temperatures and load,
+    /// holds a speed for a while after raising it, and ignores tiny changes, so fans don't keep ramping up
+    /// and down under a changing load. Safety near Max is never slowed down.</summary>
+    public int Smoothness { get; set; } = 60;
 
     /// <summary>"Auto" = look for an NZXT Kraken; "Off" = this PC doesn't have one, don't look.</summary>
     public string KrakenMode { get; set; } = "Auto";

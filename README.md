@@ -51,10 +51,20 @@ until you switch a fan to Auto or Manual.
   - how warm things usually settle at each level of CPU load (idle / light / busy / heavy), and
   - how much that fan actually cools what it follows ("+10% speed ≈ −1.6 °C").
 - Once a fan has learned enough, Auto runs it at the **quietest speed that holds your target**. It also
-  reacts the moment CPU load changes, so fans rise as a game starts, before temperatures climb.
+  reacts when CPU load changes for more than a few seconds, so fans rise as a game starts, before
+  temperatures climb.
 - Until then (and if you turn learning off) Auto uses the **setpoint curve**: minimum speed at or below
   **Idle**, rising to 100% at **Max**.
 - **Quiet ↔ Cool** (Settings) chooses how close to Max the learned Auto lets temperatures sit.
+- **Responsive ↔ Calm** (Settings → Cooling) stops fans ramping up and down under a changing load.
+  Toward Calm, Auto:
+  - smooths spiky temperatures (Ryzen CPUs jump several degrees for a second or two) and CPU load
+  - only plans for a heavier or lighter load once it has lasted a while
+  - holds a speed for a while after raising it before slowing down again
+  - ignores changes of just a few percent
+
+  Near a sensor's Max it always uses the real temperature, so fans still speed up straight away when
+  it matters. The default leans calm (60).
 - The **What Auto has learned** panel shows each fan's progress, its learned effect, and your usual
   temperatures. Learning can be reset per fan or all at once.
 

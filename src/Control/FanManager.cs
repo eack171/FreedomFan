@@ -75,6 +75,41 @@ public sealed class FanManager : BackgroundService
         public Dictionary<string, float> Integrals = new();   // learning Auto's correction, per sensor
         public string? RaisedBy;           // sensor that last pushed the speed up (for hysteresis)
         public bool LearnActive;
+        public DateTime LastRaise;         // when Auto last raised this fan (hold before lowering)
+    }
+
+    // Smoothing (Settings → Cooling → Calm ↔ Responsive)
+    readonly Dictionary<string, float> _smoothTemp = new();
+    float? _smoothLoad;
+    int _stableLevel = -1, _pendingLevel = -1;
+    DateTime _pendingSince;
+    float Calm => Math.Clamp(_cfg.Smoothness, 0, 100) / 100f;
+    float TempTauSec => 1 + 11 * Calm;          // how slowly a spike in temperature is followed
+    float HoldSec => 5 + 40 * Calm;             // after raising a fan, wait this long before lowering it
+    float DeadbandPct => 1 + 4 * Calm;          // ignore Auto changes smaller than this
+    float LevelUpSec => 2 + 8 * Calm;           // a heavier load must last this long before Auto plans for it
+    float LevelDownSec => 5 + 25 * Calm;        // and a lighter one this long before it relaxes
+    float LoadTauSec => 1 + 7 * Calm;
+
+    /// <summary>Follows a value with an exponential average; temperatures fall back a bit slower than they rise.</summary>
+    static float Ease(float? prev, float raw, float dt, float tauUp, float tauDown)
+    {
+        if (prev is not float p) return raw;
+        float tau = raw > p ? tauUp : tauDown;
+        return p + (raw - p) * (1 - MathF.Exp(-dt / Math.Max(0.1f, tau)));
+    }
+
+    /// <summary>The load level Auto plans for: changes only once the new level has lasted a while.</summary>
+    int StableLevel(float? cpuLoad, float dt, DateTime now)
+    {
+        if (cpuLoad is float l) _smoothLoad = Ease(_smoothLoad, l, dt, LoadTauSec, LoadTauSec);
+        int raw = Learner.Level(_smoothLoad);
+        if (_stableLevel < 0) { _stableLevel = raw; _pendingLevel = raw; _pendingSince = now; return raw; }
+        if (raw == _stableLevel) { _pendingLevel = raw; return _stableLevel; }
+        if (raw != _pendingLevel) { _pendingLevel = raw; _pendingSince = now; }
+        double need = raw > _stableLevel ? LevelUpSec : LevelDownSec;
+        if ((now - _pendingSince).TotalSeconds >= need) _stableLevel = raw;
+        return _stableLevel;
     }
 
     readonly Learner _learn = new();
@@ -192,6 +227,7 @@ public sealed class FanManager : BackgroundService
     readonly HealthTracker _health;
     readonly Queue<NoticeDto> _notices = new();
     long _noticeId = DateTime.UtcNow.Ticks / 10_000_000, _resumeCount;
+    DateTime _lastSmoothTick;
     readonly Dictionary<string, DateTime> _hotSince = new(), _lastNotified = new();
     readonly Dictionary<string, string> _healthLevel = new();
     DateTime _lastHealthCheck = DateTime.MinValue;
@@ -231,6 +267,7 @@ public sealed class FanManager : BackgroundService
             _cfg.RampUpPerSec = Math.Clamp(s.RampUpPerSec, 1, 100);
             _cfg.RampDownPerSec = Math.Clamp(s.RampDownPerSec, 0.5f, 100);
             _cfg.HysteresisC = Math.Clamp(s.HysteresisC, 0, 10);
+            _cfg.Smoothness = Math.Clamp(s.Smoothness, 0, 100);
             _cfg.AllowUnknownKraken = s.AllowUnknownKraken;
             _cfg.AutoCheckUpdates = s.AutoCheckUpdates;
             _cfg.MinimizeToTray = s.MinimizeToTray;
@@ -256,6 +293,7 @@ public sealed class FanManager : BackgroundService
                     case "rampuppersec": _cfg.RampUpPerSec = Math.Clamp(v.GetSingle(), 1, 100); break;
                     case "rampdownpersec": _cfg.RampDownPerSec = Math.Clamp(v.GetSingle(), 0.5f, 100); break;
                     case "hysteresisc": _cfg.HysteresisC = Math.Clamp(v.GetSingle(), 0, 10); break;
+                    case "smoothness": _cfg.Smoothness = Math.Clamp(v.GetInt32(), 0, 100); break;
                     case "allowunknownkraken": _cfg.AllowUnknownKraken = v.GetBoolean(); break;
                     case "autocheckupdates": _cfg.AutoCheckUpdates = v.GetBoolean(); break;
                     case "minimizetotray": _cfg.MinimizeToTray = v.GetBoolean(); break;
@@ -806,7 +844,20 @@ public sealed class FanManager : BackgroundService
         var sensors = AllSensors().ToList();
         var values = sensors.ToDictionary(s => s.Id, s => s.ValueC);
         var alerts = new List<string>();
-        int level = Learner.Level(_mb?.CpuLoad);
+        int level = Learner.Level(_mb?.CpuLoad);   // the real load right now (for learning)
+        float sdt = _lastSmoothTick == default ? 0 : (float)Math.Clamp((now - _lastSmoothTick).TotalSeconds, 0, 10);
+        _lastSmoothTick = now;
+        int controlLevel = StableLevel(_mb?.CpuLoad, sdt, now);
+        // Auto follows smoothed temperatures, so a few seconds' spike (common on Ryzen CPUs) doesn't
+        // move the fans. Close to Max it uses the real value, so heat is never answered late.
+        var autoTemps = new Dictionary<string, float>();
+        foreach (var se in sensors)
+        {
+            if (se.ValueC is not float raw) { _smoothTemp.Remove(se.Id); continue; }
+            float sm = Ease(_smoothTemp.TryGetValue(se.Id, out var pv) ? pv : null, raw, sdt, TempTauSec, TempTauSec * 1.5f);
+            _smoothTemp[se.Id] = sm;
+            autoTemps[se.Id] = raw >= SetpointFor(se.Kind).MaxC - 3 ? Math.Max(raw, sm) : sm;
+        }
         foreach (var se in sensors)
             if (se.Kind is SensorKind.Cpu or SensorKind.Liquid && se.ValueC is float tv) _learn.ObserveAverage(se.Id, tv, level);
         _learn.SaveIfDue(now);
@@ -981,7 +1032,7 @@ public sealed class FanManager : BackgroundService
                     {
                         if (live.Count < srcs.Count && !IsHidden(ch))
                             alerts.Add($"{Name(ch)}: one of its temperature sources stopped reporting; following the others.");
-                        target = AutoTarget(ch.Id, cc, rt, live.Select(id => (id, values[id]!.Value, KindOf(id, sensors))).ToList(), min, level, dt);
+                        target = AutoTarget(ch.Id, cc, rt, live.Select(id => (id, autoTemps.TryGetValue(id, out var at) ? at : values[id]!.Value, KindOf(id, sensors))).ToList(), min, controlLevel, dt);
                         if (speedCap is int cap && !ch.IsPump) target = Math.Min(target, Math.Max(cap, min));
                     }
                 }
@@ -1115,11 +1166,22 @@ public sealed class FanManager : BackgroundService
             if (d > want) { want = d; winner = sid; winnerTemp = temp; winnerLearned = learned; }
         }
         rt.LearnActive = winnerLearned;
+        var now = DateTime.UtcNow;
 
-        // Raise immediately; only lower once the temp that raised it has fallen HysteresisC (or another
-        // sensor now leads, or the learned model is steering).
-        if (rt.AutoTarget < 0 || want >= rt.AutoTarget || winner != rt.RaisedBy || winnerLearned ||
-            winnerTemp <= rt.RaisedAtTemp - _cfg.HysteresisC)
+        if (rt.AutoTarget < 0) { rt.AutoTarget = want; rt.RaisedAtTemp = winnerTemp; rt.RaisedBy = winner; rt.LastRaise = now; return want; }
+
+        // Up: only for a real change (bigger than the deadband), then hold it for a while.
+        if (want > rt.AutoTarget + DeadbandPct || (want > rt.AutoTarget && want >= 99))
+        {
+            rt.AutoTarget = want; rt.RaisedAtTemp = winnerTemp; rt.RaisedBy = winner; rt.LastRaise = now;
+            return want;
+        }
+        // Down: not for a small dip, not during the hold after a raise, and (for the setpoint curve) only once
+        // the temperature that raised it has really fallen. Dropping to the minimum below Idle is always allowed.
+        bool bigDrop = want < rt.AutoTarget - DeadbandPct;
+        bool held = (now - rt.LastRaise).TotalSeconds < HoldSec;
+        bool cooled = winnerLearned || winner != rt.RaisedBy || winnerTemp <= rt.RaisedAtTemp - _cfg.HysteresisC;
+        if (bigDrop && !held && cooled)
         {
             rt.AutoTarget = want; rt.RaisedAtTemp = winnerTemp; rt.RaisedBy = winner;
         }
@@ -1149,7 +1211,8 @@ public sealed class FanManager : BackgroundService
             float target = Target(sp);
             float error = temp - target;
             float integral = Math.Clamp(rt.Integrals.GetValueOrDefault(sid) + 0.05f * error * dt, -25, 25);
-            float want = Math.Clamp(model + 3f * error + integral, min, 100);
+            float gain = 3f * (1 - 0.5f * Calm);   // calmer = gentler reaction to being off target
+            float want = Math.Clamp(model + gain * error + integral, min, 100);
             if (temp <= sp.IdleC - 1) { want = min; integral = Math.Min(integral, 0); }
             if (temp >= sp.MaxC - 3) want = Math.Max(want, curve);   // near Max the setpoint curve always wins
             rt.Integrals[sid] = integral;
