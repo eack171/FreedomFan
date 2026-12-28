@@ -492,6 +492,15 @@ public static class DashboardWindow
                 BackColor = Bg,
             };
             if (_appIcon != null) form.Icon = _appIcon;
+            // Title bar follows Windows' light/dark app mode, and changes when you switch it.
+            form.HandleCreated += (_, _) => TitleBar.Apply(form);
+            Microsoft.Win32.UserPreferenceChangedEventHandler onPref = (_, e) =>
+            {
+                if (e.Category is Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Color && !form.IsDisposed)
+                    form.BeginInvoke(() => TitleBar.Apply(form));
+            };
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += onPref;
+            form.FormClosed += (_, _) => Microsoft.Win32.SystemEvents.UserPreferenceChanged -= onPref;
             var web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
             form.Controls.Add(web);
 
@@ -753,3 +762,35 @@ sealed class HotkeyWindow : NativeWindow, IDisposable
         DestroyHandle();
     }
 }
+
+/// <summary>Makes a window's title bar dark when Windows' app mode is dark (Windows 10 1809+ / 11).</summary>
+static class TitleBar
+{
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
+
+    public static bool WindowsUsesDarkApps()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int light && light == 0;
+        }
+        catch { return false; }
+    }
+
+    public static void Apply(Form form)
+    {
+        int dark = WindowsUsesDarkApps() ? 1 : 0;
+        // the attribute's number changed in Windows 10 20H1; try the current one, then the old one
+        if (DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int)) != 0)
+            DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, ref dark, sizeof(int));
+        // Windows only repaints the frame when the window's state changes: nudge it if it's already showing
+        if (form.Visible && form.WindowState == FormWindowState.Normal)
+        {
+            var w = form.Width;
+            form.Width = w + 1; form.Width = w;
+        }
+    }
+}
+
