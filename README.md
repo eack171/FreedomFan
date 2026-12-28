@@ -4,6 +4,13 @@
 
 Freedom Fan: a lightweight, free Windows fan controller for motherboard fans and NZXT Kraken coolers. Learning Auto mode, custom curves, profiles, schedules, fan health and Kraken screen control. Made with AI for personal use.
 
+## Screenshots
+*Shown with sample data.*
+
+| Fans | Kraken screen | Settings |
+|---|---|---|
+| ![Fan cards with Auto, Curve and Manual modes](docs/screenshots/fans.png) | ![Kraken screen controls with a picture and temperatures](docs/screenshots/kraken.png) | ![Settings window on the Cooling page](docs/screenshots/settings.png) |
+
 ## Download
 
 Get **FreedomFan.exe** from the **[latest release](https://github.com/eack171/FreedomFan/releases/latest)**.
