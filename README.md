@@ -64,7 +64,8 @@ until you switch a fan to Auto or Manual.
   - ignores changes of just a few percent
 
   Near a sensor's Max it always uses the real temperature, so fans still speed up straight away when
-  it matters. The default leans calm (60).
+  it matters. And once everything a fan follows is back at or below its Idle setpoint, the fan goes
+  straight back down to its minimum (at the normal slow-down rate), whatever the calm setting. The default leans calm (60).
 - The **What Auto has learned** panel shows each fan's progress, its learned effect, and your usual
   temperatures. Learning can be reset per fan or all at once.
 

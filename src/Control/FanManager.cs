@@ -1168,6 +1168,15 @@ public sealed class FanManager : BackgroundService
         rt.LearnActive = winnerLearned;
         var now = DateTime.UtcNow;
 
+        // Everything this fan follows is at or below its Idle setpoint: go to the minimum, no matter what the
+        // smoothing rules say (they're for riding out a load, not for keeping fans up once the PC has cooled).
+        // A custom curve decides for itself, so this only applies to the setpoint curve and learned Auto.
+        if (cc.Curve == null && sources.Count > 0 && sources.All(x => x.Temp <= SetpointFor(x.Kind).IdleC))
+        {
+            rt.AutoTarget = min; rt.RaisedAtTemp = winnerTemp; rt.RaisedBy = winner;
+            return min;
+        }
+
         if (rt.AutoTarget < 0) { rt.AutoTarget = want; rt.RaisedAtTemp = winnerTemp; rt.RaisedBy = winner; rt.LastRaise = now; return want; }
 
         // Up: only for a real change (bigger than the deadband), then hold it for a while.
@@ -1177,8 +1186,9 @@ public sealed class FanManager : BackgroundService
             return want;
         }
         // Down: not for a small dip, not during the hold after a raise, and (for the setpoint curve) only once
-        // the temperature that raised it has really fallen. Dropping to the minimum below Idle is always allowed.
-        bool bigDrop = want < rt.AutoTarget - DeadbandPct;
+        // the temperature that raised it has really fallen. Settling the last few percent onto the minimum counts
+        // as a real change, so a fan can't get stuck just above it.
+        bool bigDrop = want < rt.AutoTarget - DeadbandPct || (want <= min + 0.5f && rt.AutoTarget > want + 0.5f);
         bool held = (now - rt.LastRaise).TotalSeconds < HoldSec;
         bool cooled = winnerLearned || winner != rt.RaisedBy || winnerTemp <= rt.RaisedAtTemp - _cfg.HysteresisC;
         if (bigDrop && !held && cooled)
