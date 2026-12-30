@@ -44,18 +44,52 @@ if (!WindowsServiceHelpers.IsWindowsService())
         return;
     }
 
-    // The background service is already running the fans: be its window + tray icon.
-    try
+    static bool ServiceAnswers()
     {
-        using var probe = new System.Net.Sockets.TcpClient();
-        if (probe.ConnectAsync("127.0.0.1", Port).Wait(300) && probe.Connected)
+        try
         {
-            DashboardWindow.Run(url, startHidden: trayOnly, ownsEngine: false);
-            GC.KeepAlive(uiMutex);
-            return;
+            using var probe = new System.Net.Sockets.TcpClient();
+            return probe.ConnectAsync("127.0.0.1", Port).Wait(300) && probe.Connected;
         }
+        catch { return false; }
     }
-    catch { }
+
+    // The background service is already running the fans: be its window + tray icon.
+    if (ServiceAnswers())
+    {
+        DashboardWindow.Run(url, startHidden: trayOnly, ownsEngine: false);
+        GC.KeepAlive(uiMutex);
+        return;
+    }
+
+    // The service is installed but not answering yet (starting up, restarting after an update, or stopped).
+    // Never run a second copy of the fan engine here: two copies fight over the fans and the Kraken, and the
+    // service can't start while this one holds its port. Wait for it (starting it if it's stopped), then be
+    // its window. If it still isn't up, the window shows "service isn't running" with a Start it button.
+    bool installed;
+    try { installed = ServiceInstaller.ServiceExists(); } catch { installed = false; }
+    if (installed)
+    {
+        bool askedToStart = false;
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < until && !ServiceAnswers())
+        {
+            if (!askedToStart && DateTime.UtcNow > until.AddSeconds(-27))
+            {
+                askedToStart = true;
+                try
+                {
+                    using var sc = Process.Start(new ProcessStartInfo("sc.exe", "start FreedomFan") { CreateNoWindow = true, UseShellExecute = false });
+                    sc?.WaitForExit(5000);
+                }
+                catch { }
+            }
+            Thread.Sleep(500);
+        }
+        DashboardWindow.Run(url, startHidden: trayOnly, ownsEngine: false);
+        GC.KeepAlive(uiMutex);
+        return;
+    }
 }
 
 // Before anything reads or writes there: only SYSTEM and administrators may change the settings folder.
@@ -97,6 +131,16 @@ var app = builder.Build();
 // Every change must carry the secret key (see ApiToken): only Freedom Fan's own window can read it.
 // It's also a custom header, which other websites can't send without a CORS preflight we never approve.
 var apiToken = ApiToken.LoadOrCreate();
+// Any request that fails inside Freedom Fan is written to errors.log with its address, so a "500" can be traced.
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (Exception ex)
+    {
+        ErrorLog.Crash($"{ctx.Request.Method} {ctx.Request.Path}", ex);
+        throw;
+    }
+});
 app.Use(async (ctx, next) =>
 {
     if (ctx.Request.Path.StartsWithSegments("/api") && !HttpMethods.IsGet(ctx.Request.Method) &&

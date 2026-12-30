@@ -286,6 +286,10 @@ FreedomFan.exe --tray        start in the tray only (used at Windows login)
   and show nothing. If it stays down for 20 seconds, a banner offers **Start it**. Problems are saved to
   `errors.log` in the settings folder, so **Copy diagnostics** shows what happened even after a restart,
   and after an unexpected stop Freedom Fan says so for the first 10 minutes once it's running again.
+- **Only the service runs the fans.** If the service is installed but not answering when you open Freedom
+  Fan (it's starting, restarting after an update, or stopped), the window waits up to 30 seconds and starts
+  the service if needed. It never runs a second copy of the fan engine, which would fight the service over
+  the fans and the Kraken.
 - **After an update** the tray icon (and the window, if open) restarts itself on the new version within a
   few seconds of the service coming back, so they never keep running the old one. Problems in the tray icon
   or window are saved to `errors.log` as well, tagged `[window]`.

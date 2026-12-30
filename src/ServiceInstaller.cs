@@ -142,7 +142,7 @@ public static class ServiceInstaller
         Sc("delete FanPilot");
     }
 
-    static bool ServiceExists() => ServiceController.GetServices().Any(s => s.ServiceName == Name);
+    public static bool ServiceExists() => ServiceController.GetServices().Any(s => s.ServiceName == Name);
 
     static void StopIfRunning()
     {
