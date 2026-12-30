@@ -301,15 +301,62 @@ public static class DashboardWindow
                                   e.GetProperty("kind").GetString()!,
                                   e.GetProperty("value").ValueKind == JsonValueKind.Number ? (float?)e.GetProperty("value").GetSingle() : null))
                     .ToList();
+                _serviceDown = false;
             }
-            catch
+            catch (Exception ex)
             {
                 _sensors = new();
                 _serviceDown = true;
                 _updAt = DateTime.MinValue;   // when it's back (e.g. after an update), check its version straight away
+                NoteFailure(ex);
             }
             finally { _refreshing = false; }
+            if (!_serviceDown && _failingSince is DateTime fs)
+            {
+                ErrorLog.Add($"Tray: reading from the service works again after {(DateTime.UtcNow - fs).TotalSeconds:0} s.");
+                _failingSince = null; _lastFailure = null;
+            }
             UpdateTray();
+        }
+
+        DateTime? _failingSince;
+        string? _lastFailure;
+        DateTime _lastFailureLog;
+
+        /// <summary>
+        /// The tray shows "--" when it can't read temperatures from the service. Log why (once per kind of problem),
+        /// and if it lasts a minute while the service still answers, restart the tray itself: a fresh start clears
+        /// anything stuck on this side.
+        /// </summary>
+        void NoteFailure(Exception ex)
+        {
+            _failingSince ??= DateTime.UtcNow;
+            var what = $"{ex.GetType().Name}: {ex.Message}";
+            if (what != _lastFailure || DateTime.UtcNow - _lastFailureLog > TimeSpan.FromMinutes(5))
+            {
+                ErrorLog.Add("Tray couldn't read temperatures from the service", ex);
+                _lastFailure = what; _lastFailureLog = DateTime.UtcNow;
+            }
+            if (_ownsEngine || _restartingSelf || DateTime.UtcNow - _failingSince.Value < TimeSpan.FromSeconds(60)) return;
+            bool serviceAnswers;
+            try
+            {
+                using var probe = new System.Net.Sockets.TcpClient();
+                serviceAnswers = probe.ConnectAsync("127.0.0.1", new Uri(_url).Port).Wait(500) && probe.Connected;
+            }
+            catch { serviceAnswers = false; }
+            if (!serviceAnswers) return;   // the service itself is down: the window offers to start it
+            var exe = ServiceInstaller.InstalledExePath;
+            if (!File.Exists(exe)) return;
+            _restartingSelf = true;
+            ErrorLog.Add("Tray: no temperatures for a minute although the service is running; restarting the tray.");
+            try
+            {
+                bool windowOpen = _form != null && _form.Visible;
+                Process.Start(new ProcessStartInfo(exe, $"{(windowOpen ? "" : "--tray ")}--updated-from {Environment.ProcessId}") { UseShellExecute = true });
+                ExitAll();
+            }
+            catch (Exception e2) { _restartingSelf = false; ErrorLog.Add("Tray restart", e2); }
         }
 
         bool _serviceDown, _restartingSelf;

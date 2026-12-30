@@ -228,6 +228,8 @@ public sealed class FanManager : BackgroundService
     readonly Queue<NoticeDto> _notices = new();
     long _noticeId = DateTime.UtcNow.Ticks / 10_000_000, _resumeCount;
     DateTime _lastSmoothTick;
+    string? _lastTickError;
+    DateTime _lastTickErrorAt;
     readonly Dictionary<string, DateTime> _hotSince = new(), _lastNotified = new();
     readonly Dictionary<string, string> _healthLevel = new();
     DateTime _lastHealthCheck = DateTime.MinValue;
@@ -689,8 +691,19 @@ public sealed class FanManager : BackgroundService
                 if (gap > TimeSpan.FromMilliseconds(Math.Max(20_000, _cfg.PollMs * 10)))
                     try { lock (_lock) Resume(gap); } catch (Exception ex) { _log.LogError(ex, "Re-connecting after sleep failed"); }
                 lastTick = DateTime.UtcNow;
+                var tickStart = DateTime.UtcNow;
                 try { lock (_lock) Tick(); }
-                catch (Exception ex) { _log.LogError(ex, "Tick failed"); }
+                catch (Exception ex)
+                {
+                    _log.LogError(ex, "Tick failed");
+                    // a repeating failure is logged once every 5 minutes, not every second
+                    var what = ex.GetType().Name + ex.Message;
+                    if (what != _lastTickError || DateTime.UtcNow - _lastTickErrorAt > TimeSpan.FromMinutes(5))
+                    { ErrorLog.Crash("the control loop", ex); _lastTickError = what; _lastTickErrorAt = DateTime.UtcNow; }
+                }
+                var took = DateTime.UtcNow - tickStart;
+                if (took > TimeSpan.FromSeconds(5))
+                    ErrorLog.Add($"Control loop was slow: one pass took {took.TotalSeconds:0.0} s (a device may have stopped answering).");
                 try { await Task.Delay(_cfg.PollMs, ct); } catch (OperationCanceledException) { }
             }
         }
