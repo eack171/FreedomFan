@@ -286,6 +286,9 @@ FreedomFan.exe --tray        start in the tray only (used at Windows login)
   and show nothing. If it stays down for 20 seconds, a banner offers **Start it**. Problems are saved to
   `errors.log` in the settings folder, so **Copy diagnostics** shows what happened even after a restart,
   and after an unexpected stop Freedom Fan says so for the first 10 minutes once it's running again.
+- **One copy only.** The installed copy in `C:\Program Files\FreedomFan` is the one that runs. If you open a
+  FreedomFan.exe from anywhere else (Downloads, the Desktop, an old shortcut) and it's newer, it upgrades the
+  installed copy first; either way it hands over to the installed one, so an old download can't take over.
 - **Only the service runs the fans.** If the service is installed but not answering when you open Freedom
   Fan (it's starting, restarting after an update, or stopped), the window waits up to 30 seconds and starts
   the service if needed. It never runs a second copy of the fan engine, which would fight the service over

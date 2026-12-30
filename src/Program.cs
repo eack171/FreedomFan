@@ -31,6 +31,37 @@ if (fromIdx >= 0 && fromIdx + 1 < args.Length && int.TryParse(args[fromIdx + 1],
 }
 Updater.CleanUp();
 
+// Only one copy of Freedom Fan should ever be in use: the installed one in Program Files, which the service runs.
+// Started from anywhere else (Downloads, the Desktop, an old shortcut)? If this copy is newer, it upgrades the
+// installed one first; either way it hands over to the installed copy, so an old download can never take over
+// or leave the service behind on an old version.
+if (!WindowsServiceHelpers.IsWindowsService() && !args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase))
+{
+    try
+    {
+        var self = Path.GetFullPath(Environment.ProcessPath!);
+        var installed = ServiceInstaller.InstalledExePath;
+        if (ServiceInstaller.ServiceExists() && !self.Equals(Path.GetFullPath(installed), StringComparison.OrdinalIgnoreCase))
+        {
+            int mine = ServiceInstaller.BuildOf(self), theirs = ServiceInstaller.BuildOf(installed);
+            if (mine > theirs)
+            {
+                ServiceInstaller.UpgradeInstalledFrom(self);
+                ErrorLog.Add($"Upgraded the installed copy from build-{theirs} to build-{mine} (started from {self}).");
+            }
+            if (File.Exists(installed))
+            {
+                var pass = args.Where((a, i) => !a.Equals("--updated-from", StringComparison.OrdinalIgnoreCase)
+                                                && !(i > 0 && args[i - 1].Equals("--updated-from", StringComparison.OrdinalIgnoreCase)))
+                               .Select(a => a.Contains(' ') ? $"\"{a}\"" : a);
+                Process.Start(new ProcessStartInfo(installed, string.Join(" ", pass)) { UseShellExecute = true });
+                return;
+            }
+        }
+    }
+    catch (Exception ex) { ErrorLog.Add("Handing over to the installed copy", ex); }
+}
+
 bool trayOnly = args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
 Mutex? uiMutex = null;
 if (!WindowsServiceHelpers.IsWindowsService())

@@ -115,6 +115,36 @@ public static class ServiceInstaller
         if (ServiceExists()) Sc($"config {Name} start= demand");
     }
 
+    /// <summary>Build number of a Freedom Fan exe (0 if unknown).</summary>
+    public static int BuildOf(string exe)
+    {
+        try { return File.Exists(exe) && Version.TryParse(FileVersionInfo.GetVersionInfo(exe).FileVersion, out var v) ? v.Build : 0; }
+        catch { return 0; }
+    }
+
+    /// <summary>
+    /// The installed copy (the one the service runs) is older than this one: replace it with this exe.
+    /// Stops the service and any other Freedom Fan windows (they're only the UI), copies, restarts the service,
+    /// and points "start with Windows" at the installed copy.
+    /// </summary>
+    public static void UpgradeInstalledFrom(string newerExe)
+    {
+        StopIfRunning();
+        foreach (var p in Process.GetProcessesByName("FreedomFan"))
+        {
+            if (p.Id == Environment.ProcessId) continue;
+            try { p.Kill(); p.WaitForExit(5000); } catch { }
+        }
+        Directory.CreateDirectory(InstallDir);
+        for (int i = 0; ; i++)
+        {
+            try { File.Copy(newerExe, InstalledExe, overwrite: true); break; }
+            catch when (i < 10) { Thread.Sleep(500); }
+        }
+        try { StartService(); } catch { }
+        try { TrayTask.Set(true); } catch { }
+    }
+
     public static void StartService()
     {
         using var sc = new ServiceController(Name);
