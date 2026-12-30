@@ -125,6 +125,8 @@ public sealed class ScreenConfig
     public bool Clock24h { get; set; }
     /// <summary>Upper limit for animation frames per second.</summary>
     public int MaxFps { get; set; } = 10;
+    /// <summary>Temperatures turn amber above their Idle setpoint and red near Max.</summary>
+    public bool ColorReadouts { get; set; } = true;
     /// <summary>Size of readout text on the screen, 60–200%.</summary>
     public int TextScale { get; set; } = 100;
     /// <summary>Show the small labels (like "CPU") next to readouts.</summary>

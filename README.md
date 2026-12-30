@@ -104,6 +104,8 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   - **Labels:** type your own text for the label next to each readout (up to 16 characters, e.g. "CPU"
     instead of "Core (Tctl/Tdie)"), leave it blank for the automatic name, or switch labels off to show
     just the numbers.
+  - **Colour temperatures** (on by default): a temperature turns amber above its Idle setpoint and red
+    within 3 °C of its Max, on the info screen and on top of the logo or a picture.
   - **Text size**: 60–200%. Text that would run off the round screen is shrunk to fit.
   - **Text position** on a logo or picture: top, middle or bottom, with or without the dark background
     behind it (without it, the text gets a shadow so it stays readable).

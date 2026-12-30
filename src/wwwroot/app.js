@@ -1188,6 +1188,7 @@ async function pollScreen() {
   for (const [id, v] of [["#screenZoom", screen.imageZoom], ["#screenPanX", screen.imageOffsetX], ["#screenPanY", screen.imageOffsetY]])
     if (document.activeElement !== $(id)) $(id).value = v;
   $("#screenZoomVal").textContent = $("#screenZoom").value + "%";
+  $("#screenColors").checked = screen.colorReadouts !== false;
   const ts = $("#screenTextSize");
   if (document.activeElement !== ts) ts.value = screen.textScale ?? 100;
   $("#screenTextSizeVal").textContent = ts.value + "%";
@@ -1220,7 +1221,7 @@ async function putScreen(changes) {
                  overlaySensorId2: screen.overlaySensorId2 || "", clock24h: !!screen.clock24h,
                  maxFps: screen.maxFps, showLabels: screen.showLabels !== false,
                  label1: screen.label1 || "", label2: screen.label2 || "",
-                 textScale: screen.textScale ?? 100, overlayPosition: screen.overlayPosition || "Bottom", overlayBackground: screen.overlayBackground !== false,
+                 textScale: screen.textScale ?? 100, colorReadouts: screen.colorReadouts !== false, overlayPosition: screen.overlayPosition || "Bottom", overlayBackground: screen.overlayBackground !== false,
                  imageFit: screen.imageFit || "Fill", imageZoom: screen.imageZoom ?? 100,
                  imageOffsetX: screen.imageOffsetX ?? 0, imageOffsetY: screen.imageOffsetY ?? 0, ...changes };
   await send("PUT", "/api/screen", body).catch(console.error);
@@ -1245,6 +1246,7 @@ for (const [id, key] of [["#screenLabel1", "label1"], ["#screenLabel2", "label2"
   $(id).onchange = (e) => putScreen({ [key]: e.target.value.trim() });
   $(id).onkeydown = (e) => { if (e.key === "Enter") e.target.blur(); };
 }
+$("#screenColors").onchange = (e) => putScreen({ colorReadouts: e.target.checked });
 $("#screenTextSize").oninput = (e) => $("#screenTextSizeVal").textContent = e.target.value + "%";
 $("#screenTextSize").onchange = (e) => putScreen({ textScale: +e.target.value });
 $("#screenPos").onclick = (e) => { const b = e.target.closest("button"); if (b) putScreen({ overlayPosition: b.dataset.v }); };

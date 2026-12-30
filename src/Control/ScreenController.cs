@@ -247,7 +247,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                 }
 
                 if (cfg.Mode != ScreenMode.Info && info.Count > 0) DrawOverlay(frame, info, OverlayKindOf(cfg), cfg.OverlayPosition, cfg.OverlayBackground, cfg.TextScale / 100f);
-                string? overlay = info.Count == 0 ? null : string.Join("|", info.Select(i => i.Label + "=" + i.Value)) + "|" + cfg.OverlayPosition + cfg.OverlayBackground + cfg.TextScale;
+                string? overlay = info.Count == 0 ? null : string.Join("|", info.Select(i => i.Label + "=" + i.Value)) + "|" + cfg.OverlayPosition + cfg.OverlayBackground + cfg.TextScale + string.Join(",", _valueColors.Select(c => c.ToArgb()));
 
                 // A still picture is only re-sent when its temperature text changes (checked every 2 s).
                 bool needSend = animated || overlay != _lastOverlay || DateTime.UtcNow - _lastStaticSent > TimeSpan.FromMinutes(10);
@@ -300,15 +300,36 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
     static string OverlayKindOf(ScreenConfig cfg) => cfg.OverlayKind ?? (cfg.OverlaySensorId != null ? "Temp" : "None");
 
     /// <summary>The label/value pairs to show, e.g. ("CPU", "45°"), ("", "10:42 PM").</summary>
-    List<(string Label, string Value)> BuildInfo(ScreenConfig cfg)
+    // Colour of each readout's value (same order as BuildInfo's items); white unless it's a warm or hot temperature.
+    static Color[] _valueColors = Array.Empty<Color>();
+    static readonly Color Amber = Color.FromArgb(255, 196, 64), Hot = Color.FromArgb(255, 82, 82);
+    static readonly Dictionary<Color, SolidBrush> BrushCache = new();
+    static Brush ValueBrush(int i)
+    {
+        var c = i < _valueColors.Length ? _valueColors[i] : Color.White;
+        if (c.ToArgb() == Color.White.ToArgb()) return Brushes.White;
+        if (!BrushCache.TryGetValue(c, out var b)) BrushCache[c] = b = new SolidBrush(c);
+        return b;
+    }
+
+    List<(string Label, string Value)> BuildInfo(ScreenConfig cfg, bool setColors = true)
     {
         var st = fans.State;
+        var colors = new List<Color>();
         (string, string) Temp(string? id)
         {
             var s = id == null ? null : st?.Sensors.FirstOrDefault(x => x.Id == id);
+            var col = Color.White;
+            if (cfg.ColorReadouts && s?.Value is float t)
+            {
+                var (idle, max) = fans.SetpointOf(s.Kind);
+                col = t >= max - 3 ? Hot : t > idle ? Amber : Color.White;
+            }
+            colors.Add(col);
             return s == null ? ("–", "--°") : (ShortLabel(s.Name), s.Value is float v ? $"{v:0}°" : "--°");
         }
         var items = new List<(string, string)>();
+        void Plain() => colors.Add(Color.White);
         switch (OverlayKindOf(cfg))
         {
             case "Temp":
@@ -320,15 +341,15 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                 break;
             case "Clock":
                 var now = DateTime.Now;
-                items.Add(("", now.ToString(cfg.Clock24h ? "HH:mm" : "h:mm")));
-                items.Add(("", cfg.Clock24h ? now.ToString("ddd d MMM") : now.ToString("tt · ddd MMM d")));
+                items.Add(("", now.ToString(cfg.Clock24h ? "HH:mm" : "h:mm"))); Plain();
+                items.Add(("", cfg.Clock24h ? now.ToString("ddd d MMM") : now.ToString("tt · ddd MMM d"))); Plain();
                 if (cfg.OverlaySensorId != null) items.Add(Temp(cfg.OverlaySensorId));
                 break;
             case "Fans":
                 var chans = st?.Channels ?? new();
                 var pick = chans.Where(c => c.Id is "kraken/fan" or "kraken/pump").ToList();
                 if (pick.Count == 0) pick = chans.Where(c => c.Rpm > 0).Take(2).ToList();
-                foreach (var c in pick.Take(3)) items.Add((ShortLabel(c.Name), c.Rpm is int r ? $"{r} rpm" : "–"));
+                foreach (var c in pick.Take(3)) { items.Add((ShortLabel(c.Name), c.Rpm is int r ? $"{r} rpm" : "–")); Plain(); }
                 break;
         }
         // Your own label text, or no labels at all. Clock lines have no label and are left alone.
@@ -341,6 +362,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
             if (!cfg.ShowLabels) items[i] = ("", items[i].Item2);
             else if (!string.IsNullOrWhiteSpace(custom)) items[i] = (custom, items[i].Item2);
         }
+        if (setColors) _valueColors = colors.ToArray();
         return items;
     }
 
@@ -349,7 +371,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
     {
         var cfg = fans.GetScreenConfig();
         var plain = new ScreenConfig { OverlayKind = OverlayKindOf(cfg), OverlaySensorId = cfg.OverlaySensorId, OverlaySensorId2 = cfg.OverlaySensorId2, Clock24h = cfg.Clock24h };
-        var items = BuildInfo(plain).Where((it, i) => !(plain.OverlayKind == "Clock" && i < 2)).ToList();
+        var items = BuildInfo(plain, setColors: false).Where((it, i) => !(plain.OverlayKind == "Clock" && i < 2)).ToList();
         return index < items.Count ? items[index].Label : null;
     }
 
@@ -487,7 +509,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                 ShadowText(g, label.ToUpperInvariant(), labelFont, labelBrush, new PointF(x, r.Y + (r.Height - ls.Height) / 2 + 1), !background);
                 x += ls.Width + 6;
             }
-            ShadowText(g, value, big, Brushes.White, new PointF(x, r.Y + (r.Height - vs.Height) / 2), !background);
+            ShadowText(g, value, big, ValueBrush(0), new PointF(x, r.Y + (r.Height - vs.Height) / 2), !background);
         }
         else
         {
@@ -504,12 +526,12 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
                 var r = new RectangleF(x0 + i * (pw + gap), py, pw, ph);
                 if (background) using (var pill = Pill(new RectangleF(r.X, r.Y, r.Width, r.Height))) g.FillPath(bg, pill);
                 if (show[i].Label == "")
-                    ShadowText(g, show[i].Value, mid, Brushes.White, r, !background, center);
+                    ShadowText(g, show[i].Value, mid, ValueBrush(i), r, !background, center);
                 else
                 {
                     using var lf = FitFont(g, show[i].Label.ToUpperInvariant(), 12 * scale, pw - 8);
                     ShadowText(g, show[i].Label.ToUpperInvariant(), lf, labelBrush, new RectangleF(r.X, r.Y + 4, r.Width, labelH), !background, center);
-                    ShadowText(g, show[i].Value, mid, Brushes.White, new RectangleF(r.X, r.Y + 4 + labelH, r.Width, valueH), !background, center);
+                    ShadowText(g, show[i].Value, mid, ValueBrush(i), new RectangleF(r.X, r.Y + 4 + labelH, r.Width, valueH), !background, center);
                 }
             }
         }
@@ -582,7 +604,7 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
             {
                 var line = items[2].Label == "" ? items[2].Value : $"{items[2].Label.ToUpperInvariant()}  {items[2].Value}";
                 using var tf = FitFont(g, line, 28 * scale, 200);
-                g.DrawString(line, tf, Brushes.White, new RectangleF(0, top + 108, S, 50), center);
+                g.DrawString(line, tf, ValueBrush(2), new RectangleF(0, top + 108, S, 50), center);
             }
             return bmp;
         }
@@ -598,11 +620,11 @@ public sealed class ScreenController(FanManager fans, ILogger<ScreenController> 
         {
             float y = top + i * row;
             if (items[i].Label == "")
-                g.DrawString(items[i].Value, vf, Brushes.White, new RectangleF(0, y, S, row), center);
+                g.DrawString(items[i].Value, vf, ValueBrush(i), new RectangleF(0, y, S, row), center);
             else
             {
                 g.DrawString(items[i].Label.ToUpperInvariant(), lf, labelBrush, new RectangleF(0, y, S, labelSize + 6), center);
-                g.DrawString(items[i].Value, vf, Brushes.White, new RectangleF(0, y + labelSize + 2, S, row - labelSize - 2), center);
+                g.DrawString(items[i].Value, vf, ValueBrush(i), new RectangleF(0, y + labelSize + 2, S, row - labelSize - 2), center);
             }
         }
         return bmp;

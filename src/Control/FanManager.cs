@@ -564,6 +564,7 @@ public sealed class FanManager : BackgroundService
                 Clock24h = c.Clock24h,
                 MaxFps = Math.Clamp(c.MaxFps, 1, 30),
                 TextScale = Math.Clamp(c.TextScale == 0 ? 100 : c.TextScale, 60, 200),
+                ColorReadouts = c.ColorReadouts,
                 ShowLabels = c.ShowLabels,
                 Label1 = CleanLabel(c.Label1),
                 Label2 = CleanLabel(c.Label2),
@@ -1136,6 +1137,13 @@ public sealed class FanManager : BackgroundService
 
     static SensorKind KindOf(string id, List<ITempSensor> sensors) =>
         sensors.FirstOrDefault(s => s.Id == id)?.Kind ?? SensorKind.Other;
+
+    /// <summary>Idle and Max setpoints for a sensor kind ("Cpu", "Gpu", "Liquid", other), for the Kraken screen colours.</summary>
+    public (float Idle, float Max) SetpointOf(string kind)
+    {
+        var sp = SetpointFor(Enum.TryParse<SensorKind>(kind, out var k) ? k : SensorKind.Other);
+        return (sp.IdleC, sp.MaxC);
+    }
 
     Setpoint SetpointFor(SensorKind k) => k switch
     {
