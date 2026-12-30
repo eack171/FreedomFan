@@ -115,6 +115,27 @@ public static class ServiceInstaller
         if (ServiceExists()) Sc($"config {Name} start= demand");
     }
 
+    /// <summary>What Windows says about the service, plus the last log lines: works while the service is down.</summary>
+    public static string Describe()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Installed copy: {InstalledExe} (build-{BuildOf(InstalledExe)})");
+        sb.AppendLine($"This window:    {Environment.ProcessPath} (build-{BuildOf(Environment.ProcessPath!)})");
+        foreach (var verb in new[] { "query", "qc" })
+            try
+            {
+                using var p = Process.Start(new ProcessStartInfo("sc.exe", $"{verb} {Name}")
+                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+                sb.AppendLine(p.StandardOutput.ReadToEnd().Trim());
+                p.WaitForExit(5000);
+            }
+            catch (Exception ex) { sb.AppendLine($"sc {verb}: {ex.Message}"); }
+        sb.AppendLine().AppendLine("Last lines of errors.log:");
+        try { foreach (var l in File.ReadLines(Path.Combine(ConfigStore.Dir, "errors.log")).TakeLast(20)) sb.AppendLine("  " + l); }
+        catch (Exception ex) { sb.AppendLine("  " + ex.Message); }
+        return sb.ToString().Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+    }
+
     /// <summary>Build number of a Freedom Fan exe (0 if unknown).</summary>
     public static int BuildOf(string exe)
     {
@@ -141,7 +162,7 @@ public static class ServiceInstaller
             try { File.Copy(newerExe, InstalledExe, overwrite: true); break; }
             catch when (i < 10) { Thread.Sleep(500); }
         }
-        try { StartService(); } catch { }
+        try { StartService(); } catch (Exception ex) { ErrorLog.Add("Starting the service after upgrading it", ex.InnerException ?? ex); }
         try { TrayTask.Set(true); } catch { }
     }
 

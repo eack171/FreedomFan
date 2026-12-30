@@ -612,6 +612,15 @@ public static class DashboardWindow
             form.FormClosed += (_, _) => Microsoft.Win32.SystemEvents.UserPreferenceChanged -= onPref;
             var web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
             form.Controls.Add(web);
+            var down = new ServiceDownPanel(_url, async () =>
+            {
+                // The key may not have existed when the window opened.
+                if (web.CoreWebView2 is not { } core) return;
+                if (ApiToken.TryRead() is { } k)
+                    await core.AddScriptToExecuteOnDocumentCreatedAsync($"window.__ffToken = {JsonSerializer.Serialize(k)};");
+                core.Navigate(_url);
+            }) { Dock = DockStyle.Fill, Visible = false };
+            form.Controls.Add(down);
 
             form.FormClosing += (_, e) =>
             {
@@ -654,7 +663,18 @@ public static class DashboardWindow
                     {
                         if (!e.Uri.StartsWith(_url, StringComparison.OrdinalIgnoreCase)) e.Cancel = true;
                     };
-                    web.CoreWebView2.DocumentTitleChanged += (_, _) => form.Text = web.CoreWebView2.DocumentTitle;
+                    web.CoreWebView2.DocumentTitleChanged += (_, _) => { if (!down.Visible) form.Text = web.CoreWebView2.DocumentTitle; };
+                    // The page comes from the service. If the service is down, show our own panel, not a browser error.
+                    web.CoreWebView2.NavigationCompleted += (_, e) =>
+                    {
+                        if (e.IsSuccess) { down.Visible = false; form.Text = "Freedom Fan"; }
+                        else if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                        {
+                            form.Text = "Freedom Fan";
+                            down.Visible = true;
+                            down.BringToFront();
+                        }
+                    };
                     web.CoreWebView2.WebMessageReceived += (_, e) => OnPageMessage(e.WebMessageAsJson, web);
 
                     web.Source = new Uri(_url);
@@ -905,3 +925,89 @@ static class TitleBar
     }
 }
 
+/// <summary>
+/// Shown in the window when the background service can't be reached. It doesn't depend on the service: it
+/// starts it on request, says why it isn't running, and reloads the control panel once it answers.
+/// </summary>
+sealed class ServiceDownPanel : Panel
+{
+    readonly string _url;
+    readonly Func<Task> _reload;
+    readonly System.Windows.Forms.Timer _timer = new() { Interval = 2000 };
+    readonly Button _start = new() { Text = "Start it", AutoSize = true, Padding = new Padding(10, 4, 10, 4) };
+    readonly Button _copy = new() { Text = "Copy details", AutoSize = true, Padding = new Padding(10, 4, 10, 4) };
+    readonly TextBox _details = new()
+    {
+        Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
+        BackColor = Color.FromArgb(23, 26, 33), ForeColor = Color.Gainsboro, BorderStyle = BorderStyle.FixedSingle,
+        Font = new Font("Consolas", 9.5f),
+    };
+    bool _busy;
+
+    public ServiceDownPanel(string url, Func<Task> reload)
+    {
+        _url = url; _reload = reload;
+        BackColor = Color.FromArgb(15, 17, 21);
+        ForeColor = Color.White;
+        Padding = new Padding(32);
+        var title = new Label { Text = "The Freedom Fan service isn't running", AutoSize = true, Font = new Font("Segoe UI", 16, FontStyle.Bold) };
+        var text = new Label
+        {
+            Text = "Your fans aren't being adjusted until it's running again. This window reconnects by itself as soon as it is.",
+            AutoSize = true, MaximumSize = new Size(900, 0), Font = new Font("Segoe UI", 10.5f), Margin = new Padding(3, 8, 3, 12),
+        };
+        var buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
+        foreach (var b in new[] { _start, _copy })
+        {
+            b.FlatStyle = FlatStyle.Flat; b.BackColor = Color.FromArgb(40, 46, 58); b.ForeColor = Color.White;
+            buttons.Controls.Add(b);
+        }
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+        for (int i = 0; i < 3; i++) grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.Controls.Add(title); grid.Controls.Add(text); grid.Controls.Add(buttons); grid.Controls.Add(_details);
+        Controls.Add(grid);
+
+        _start.Click += async (_, _) =>
+        {
+            _start.Enabled = false;
+            _details.Text = "Starting the service…";
+            string result = await Task.Run(() =>
+            {
+                try { ServiceInstaller.StartService(); return "Asked Windows to start it."; }
+                catch (Exception ex) { return "Windows couldn't start it: " + (ex.InnerException ?? ex).Message; }
+            });
+            if (IsDisposed) return;
+            _details.Text = result + Environment.NewLine + Environment.NewLine + await Task.Run(ServiceInstaller.Describe);
+            _start.Enabled = true;
+        };
+        _copy.Click += (_, _) => { try { Clipboard.SetText(_details.Text); _copy.Text = "Copied"; } catch { } };
+        _timer.Tick += async (_, _) =>
+        {
+            if (_busy) return;
+            _busy = true;
+            try
+            {
+                using var probe = new System.Net.Sockets.TcpClient();
+                using var limit = new CancellationTokenSource(800);
+                await probe.ConnectAsync("127.0.0.1", new Uri(_url).Port, limit.Token);
+                if (!IsDisposed) await _reload();
+            }
+            catch { }   // still down: try again on the next tick
+            finally { _busy = false; }
+        };
+        VisibleChanged += async (_, _) =>
+        {
+            _timer.Enabled = Visible;
+            if (!Visible || _details.TextLength > 0) return;
+            var d = await Task.Run(ServiceInstaller.Describe);
+            if (!IsDisposed && _details.TextLength == 0) _details.Text = d;
+        };
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _timer.Dispose();
+        base.Dispose(disposing);
+    }
+}

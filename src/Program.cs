@@ -46,6 +46,7 @@ if (!WindowsServiceHelpers.IsWindowsService() && !args.Contains("--uninstall", S
             int mine = ServiceInstaller.BuildOf(self), theirs = ServiceInstaller.BuildOf(installed);
             if (mine > theirs)
             {
+                ErrorLog.StartWindow();   // save problems from here on to errors.log
                 ServiceInstaller.UpgradeInstalledFrom(self);
                 ErrorLog.Add($"Upgraded the installed copy from build-{theirs} to build-{mine} (started from {self}).");
             }
