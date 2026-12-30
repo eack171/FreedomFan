@@ -150,20 +150,32 @@ public static class ServiceInstaller
     /// </summary>
     public static void UpgradeInstalledFrom(string newerExe)
     {
-        StopIfRunning();
-        foreach (var p in Process.GetProcessesByName("FreedomFan"))
-        {
-            if (p.Id == Environment.ProcessId) continue;
-            try { p.Kill(); p.WaitForExit(5000); } catch { }
-        }
+        // Copy next to the target first: the installed file is only replaced by a complete one.
         Directory.CreateDirectory(InstallDir);
-        for (int i = 0; ; i++)
+        var incoming = Path.Combine(InstallDir, "FreedomFan.incoming.exe");
+        File.Copy(newerExe, incoming, overwrite: true);
+        bool autoStart = IsAutoStart();
+        try
         {
-            try { File.Copy(newerExe, InstalledExe, overwrite: true); break; }
-            catch when (i < 10) { Thread.Sleep(500); }
+            StopIfRunning();
+            foreach (var p in Process.GetProcessesByName("FreedomFan"))
+            {
+                if (p.Id == Environment.ProcessId) continue;
+                try { p.Kill(); p.WaitForExit(5000); } catch { }
+            }
+            for (int i = 0; ; i++)
+            {
+                try { File.Move(incoming, InstalledExe, overwrite: true); break; }
+                catch when (i < 10) { Thread.Sleep(500); }
+            }
         }
-        try { StartService(); } catch (Exception ex) { ErrorLog.Add("Starting the service after upgrading it", ex.InnerException ?? ex); }
-        try { TrayTask.Set(true); } catch { }
+        finally
+        {
+            try { File.Delete(incoming); } catch { }
+            // Whether or not the swap worked, never leave the fans without their service.
+            try { StartService(); } catch (Exception ex) { ErrorLog.Add("Starting the service after upgrading it", ex.InnerException ?? ex); }
+        }
+        if (autoStart) try { TrayTask.Set(true); } catch { }
     }
 
     public static void StartService()
