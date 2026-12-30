@@ -33,7 +33,7 @@ public static class ErrorLog
             {
                 var last = File.GetLastWriteTime(RunningPath);
                 PreviousRunProblem = $"Freedom Fan stopped unexpectedly last time (around {last:d MMM h:mm tt}) and was started again. "
-                                     + "If this keeps happening, use Copy diagnostics (Settings → Hardware).";
+                                     + "If this keeps happening, use Copy diagnostics (Settings → Diagnostics).";
                 Add("Previous run ended unexpectedly (last seen " + last.ToString("yyyy-MM-dd HH:mm") + ").");
             }
             Add($"Service started (build {typeof(ErrorLog).Assembly.GetName().Version}).");

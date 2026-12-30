@@ -36,7 +36,7 @@
   </div>
   <div id="svcDown" class="svc-down" hidden>
     <div><b>The Freedom Fan service isn't running.</b> Your fans aren't being adjusted until it's running again: they stay at their last speed or go back to BIOS control.
-      <div class="note" id="svcMsg">It may have stopped or crashed. Start it again here; afterwards, Copy diagnostics (Settings → Hardware) shows what happened.</div></div>
+      <div class="note" id="svcMsg">It may have stopped or crashed. Start it again here; afterwards, Copy diagnostics (Settings → Diagnostics) shows what happened.</div></div>
     <button id="svcStart">Start it</button>
   </div>
   <div id="alerts"></div>
@@ -195,6 +195,7 @@
           <button type="button" data-set="appearance">Appearance</button>
           <button type="button" data-set="sensors">Sensor names</button>
           <button type="button" data-set="hardware">Hardware</button>
+          <button type="button" data-set="diagnostics">Diagnostics</button>
           <button type="button" data-set="updates">Updates &amp; backup</button>
         </nav>
         <div class="set-pages">
@@ -331,14 +332,25 @@
         <label>NZXT Kraken <select name="krakenMode"><option value="Auto">Detect automatically</option><option value="Off">This PC doesn't have one</option></select></label>
         <label class="check"><input type="checkbox" name="gpuFanControl"> Control GPU fans too (advanced)</label>
         <p class="note">Off: your graphics driver (AMD Software / NVIDIA) keeps the GPU fans. On: they appear as fan cards, and a GPU
-          over its Max + 5 °C forces fans to 100%. Not every card allows it; Devices below will say if yours doesn't.
+          over its Max + 5 °C forces fans to 100%. Not every card allows it; Settings → Diagnostics will say if yours doesn't.
           Turn off any custom fan tuning in AMD Software first, or the two will fight.</p>
         <label class="check"><input type="checkbox" name="allowUnknownKraken"> Allow controlling an unrecognised Kraken (restart needed)</label>
       </fieldset>
+
+      </section>
+
+      <section class="set-page" data-set="diagnostics" hidden>
       <fieldset>
-        <legend>Devices</legend>
+        <legend>Diagnostics</legend>
+        <p class="note">If something isn't working (a fan, a sensor, the Kraken, the service stopping), press <b>Copy diagnostics</b>
+          and paste the result wherever you're asking for help. It includes the hardware found, every fan and sensor,
+          your settings, and recent errors (also saved in C:\ProgramData\FreedomFan\errors.log).</p>
+        <div class="btn-row"><button type="button" id="copyDiag">Copy diagnostics</button></div>
+      </fieldset>
+      <fieldset>
+        <legend>Detected hardware</legend>
+        <p class="note">Everything Freedom Fan found on this PC: the motherboard fan chip, the CPU and GPU, and an NZXT Kraken if you have one.</p>
         <div id="devices" class="devices"></div>
-        <div class="btn-row"><button type="button" class="ghost small" id="copyDiag">Copy diagnostics</button></div>
       </fieldset>
       </section>
 

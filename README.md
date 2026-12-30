@@ -79,7 +79,7 @@ until you switch a fan to Auto or Manual.
 GPU fans are left to the graphics driver (AMD/NVIDIA) unless you turn on **Settings → Control GPU fans
 too**. Then GPU fans get their own cards (Auto follows the GPU temperature by default) and a GPU over its
 Max + 5 °C forces fans to 100%. Not every card allows apps to set its fans (many AMD RX 7000 cards keep
-it in firmware); Settings → Hardware → Devices says if yours doesn't. The GPU row (50 / 80 °C) appears in Settings
+it in firmware); Settings → Diagnostics says if yours doesn't. The GPU row (50 / 80 °C) appears in Settings
 when GPU fan control is on or a case fan follows a GPU temperature.
 
 ### Safety
@@ -157,9 +157,9 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   result to jump straight to it.
 - **Settings** has a menu down the side, one page at a time: General (Windows, profiles and tray icon), Cooling
   (setpoints, Auto mode, and an *Advanced* section for smoothness), Schedules, Fan health, Notifications, Appearance,
-  Sensor names, Hardware (Kraken and GPU options, the Devices list) and Updates & backup.
+  Sensor names, Hardware (Kraken and GPU options), Diagnostics (detected hardware and Copy diagnostics) and Updates & backup.
   Settings save the moment you change them ("Saved ✓").
-- **Copy diagnostics** (Settings → Hardware) gathers everything needed to troubleshoot, including recent errors.
+- **Copy diagnostics** (Settings → Diagnostics, along with the detected hardware) gathers everything needed to troubleshoot, including recent errors.
 
 ### Warnings
 - Each warning has **Hide** (until it clears and happens again) and **Don't warn again**. Muted warnings
