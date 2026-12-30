@@ -144,6 +144,19 @@ public static class DashboardWindow
                 null, (_, _) => ExitAll()));
         }
 
+        /// <summary>Diagnostics → Open log folder: File Explorer at the settings folder, with errors.log selected.</summary>
+        static void OpenLogFolder()
+        {
+            try
+            {
+                var dir = ConfigStore.Dir;
+                var log = Path.Combine(dir, "errors.log");
+                var args = File.Exists(log) ? $"/select,\"{log}\"" : $"\"{dir}\"";
+                Process.Start(new ProcessStartInfo("explorer.exe", args) { UseShellExecute = true });
+            }
+            catch (Exception ex) { MessageBox.Show("Couldn't open the folder: " + ex.Message, "Freedom Fan"); }
+        }
+
         /// <summary>The "Start it" button when the background service is down.</summary>
         async Task StartServiceAsync(WebView2 web)
         {
@@ -601,6 +614,7 @@ public static class DashboardWindow
                 if (type == "autostart") TrayTask.Set(r.GetProperty("enabled").GetBoolean());
                 if (type == "settingsChanged") { _cfgAt = DateTime.MinValue; _ = RefreshAsync(); }
                 if (type == "startService") _ = StartServiceAsync(web);
+                if (type == "openLogs") OpenLogFolder();
             }
             catch (Exception ex)
             {

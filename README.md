@@ -159,7 +159,7 @@ when GPU fan control is on or a case fan follows a GPU temperature.
   (setpoints, Auto mode, and an *Advanced* section for smoothness), Schedules, Fan health, Notifications, Appearance,
   Sensor names, Hardware (Kraken and GPU options), Diagnostics (detected hardware and Copy diagnostics) and Updates & backup.
   Settings save the moment you change them ("Saved ✓").
-- **Copy diagnostics** (Settings → Diagnostics, along with the detected hardware) gathers everything needed to troubleshoot, including recent errors.
+- **Copy diagnostics** (Settings → Diagnostics, along with the detected hardware and an **Open log folder** button) gathers everything needed to troubleshoot, including recent errors.
 
 ### Warnings
 - Each warning has **Hide** (until it clears and happens again) and **Don't warn again**. Muted warnings

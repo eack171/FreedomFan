@@ -1074,6 +1074,10 @@ $("#suSkip").onclick = async () => {
 };
 suDlg.addEventListener("cancel", (e) => e.preventDefault());   // Esc doesn't silently skip it: use Skip setup
 
+// ---------- Diagnostics: open the folder with errors.log ----------
+$("#openLogs").hidden = !window.chrome?.webview;   // only from Freedom Fan's own window
+$("#openLogs").onclick = () => window.chrome?.webview?.postMessage({ type: "openLogs" });
+
 // ---------- service down: offer to start it ----------
 $("#svcStart").onclick = () => {
   $("#svcStart").disabled = true; startTried = true;
