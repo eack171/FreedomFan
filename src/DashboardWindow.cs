@@ -144,6 +144,23 @@ public static class DashboardWindow
                 null, (_, _) => ExitAll()));
         }
 
+        /// <summary>The "Start it" button when the background service is down.</summary>
+        async Task StartServiceAsync(WebView2 web)
+        {
+            string result;
+            try
+            {
+                using var p = Process.Start(new ProcessStartInfo("sc.exe", "start FreedomFan")
+                    { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+                var output = await p.StandardOutput.ReadToEndAsync();
+                await p.WaitForExitAsync();
+                // 1056 = already running: fine too
+                result = p.ExitCode is 0 or 1056 ? "ok" : $"Windows said: {output.Trim().Split('\n').LastOrDefault()?.Trim()}";
+            }
+            catch (Exception ex) { result = ex.Message; }
+            try { web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "serviceStart", result })); } catch { }
+        }
+
         async Task SetProfile(string name)
         {
             try
@@ -583,6 +600,7 @@ public static class DashboardWindow
                 }
                 if (type == "autostart") TrayTask.Set(r.GetProperty("enabled").GetBoolean());
                 if (type == "settingsChanged") { _cfgAt = DateTime.MinValue; _ = RefreshAsync(); }
+                if (type == "startService") _ = StartServiceAsync(web);
             }
             catch (Exception ex)
             {

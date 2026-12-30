@@ -926,6 +926,8 @@ public sealed class FanManager : BackgroundService
         bool safety = critical || pumpStalled;
         _activeSchedule = Schedules.Active(_cfg, DateTime.Now);
         if (ConfigStore.LoadProblem is string lp) alerts.Add(lp);
+        ErrorLog.Heartbeat();
+        if (ErrorLog.PreviousRunProblem is string pr && DateTime.Now - ErrorLog.StartedAt < TimeSpan.FromMinutes(10)) alerts.Add(pr);
         if (_cfg.NotifyEnabled && _cfg.NotifyTemps)
             foreach (var sn in sensors.Where(x => x.Kind is SensorKind.Cpu or SensorKind.Liquid || (x.Kind == SensorKind.Gpu && _cfg.GpuFanControl)))
             {

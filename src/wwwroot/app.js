@@ -111,12 +111,28 @@ async function send(method, url, body) {
 const patch = (p) => send("PUT", "/api/channel", p).catch(err => console.error(err));
 
 // ---------- live state ----------
+// Brief drops (waking from sleep, an update restarting the service) clear by themselves, so nothing shows
+// for the first few seconds. After that: "Reconnecting…", and if it stays down, an offer to start it.
+let downSince = 0, retryTimer = null, startTried = false;
 function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => setStatus("");
+  ws.onopen = () => { downSince = 0; startTried = false; showConnection(); };
   ws.onmessage = (e) => render(JSON.parse(e.data));
-  ws.onclose = () => { setStatus("Service not responding: retrying…", "bad"); setTimeout(connect, 2000); };
+  ws.onclose = () => {
+    if (!downSince) downSince = Date.now();
+    showConnection();
+    clearTimeout(retryTimer); retryTimer = setTimeout(connect, 2000);
+  };
 }
+function showConnection() {
+  const box = $("#svcDown");
+  if (!downSince) { setStatus(""); box.hidden = true; return; }
+  const secs = (Date.now() - downSince) / 1000;
+  if (secs < 5) { setStatus(""); box.hidden = true; }
+  else if (secs < 20) { setStatus("Reconnecting to the Freedom Fan service…", "bad"); box.hidden = true; }
+  else { setStatus("Service not running", "bad"); box.hidden = false; }
+}
+setInterval(() => { if (downSince) showConnection(); }, 1000);
 // The badge only shows when there's something to say (no "Live" when all is normal).
 function setStatus(text, cls) { const s = $("#status"); s.textContent = text; s.className = "pill " + (cls || ""); s.hidden = !text; }
 
@@ -1058,6 +1074,14 @@ $("#suSkip").onclick = async () => {
 };
 suDlg.addEventListener("cancel", (e) => e.preventDefault());   // Esc doesn't silently skip it: use Skip setup
 
+// ---------- service down: offer to start it ----------
+$("#svcStart").onclick = () => {
+  $("#svcStart").disabled = true; startTried = true;
+  $("#svcMsg").textContent = "Starting the service…";
+  if (window.chrome?.webview) window.chrome.webview.postMessage({ type: "startService" });
+  else $("#svcMsg").textContent = "Open Freedom Fan from its tray icon or Start menu to start the service.";
+};
+
 // ---------- quick profiles ----------
 $("#profileSeg").onclick = async (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -1311,6 +1335,12 @@ function chooseFile(kind, input) {
 }
 window.chrome?.webview?.addEventListener("message", (e) => {
   const m = e.data;
+  if (m?.type === "serviceStart") {
+    $("#svcStart").disabled = false;
+    $("#svcMsg").textContent = m.result === "ok" ? "Starting… this window reconnects by itself in a few seconds."
+      : "Couldn't start it: " + m.result + ". Restarting the PC will start it too.";
+    return;
+  }
   if (!m || (m.type !== "fileStarted" && m.type !== "fileResult") || m.cancelled) return;
   if (m.kind === "update") {
     if (m.type === "fileStarted") {

@@ -60,6 +60,7 @@ if (!WindowsServiceHelpers.IsWindowsService())
 
 // Before anything reads or writes there: only SYSTEM and administrators may change the settings folder.
 DataFolder.Secure();
+if (WindowsServiceHelpers.IsWindowsService()) ErrorLog.StartService();   // before anything can log
 
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
@@ -67,6 +68,9 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     ContentRootPath = AppContext.BaseDirectory,
 });
 builder.Host.UseWindowsService(o => o.ServiceName = "FreedomFan");
+// A problem in one background job (screen, update checks) must not shut down fan control:
+// log it and keep the rest running. The control loop handles its own errors.
+builder.Services.Configure<HostOptions>(o => o.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
 builder.WebHost.UseUrls($"http://127.0.0.1:{Port}");
 // Local-only server: allow big uploads (update exe ≈ 85 MB, GIFs).
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 300L * 1024 * 1024);
@@ -347,7 +351,20 @@ app.Map("/ws", async (HttpContext ctx, FanManager m) =>
 
 if (WindowsServiceHelpers.IsWindowsService())
 {
-    app.Run();
+    AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+    {
+        if (e.ExceptionObject is Exception ex) ErrorLog.Crash("the service", ex);
+    };
+    TaskScheduler.UnobservedTaskException += (_, e) => { ErrorLog.Crash("a background task", e.Exception); e.SetObserved(); };
+    var life = app.Services.GetRequiredService<IHostApplicationLifetime>();
+    life.ApplicationStopping.Register(() => ErrorLog.CleanStop("Windows asked it to stop (shutdown, restart or update)."));
+    try { app.Run(); }
+    catch (Exception ex)
+    {
+        ErrorLog.Crash("startup", ex);
+        Environment.ExitCode = 1;   // non-zero: Windows' restart-on-failure applies
+        throw;
+    }
 }
 else
 {
