@@ -16,18 +16,10 @@ public static class ServiceInstaller
     {
         try
         {
-            bool uninstall = args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase);
+            if (args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase))
+                return Uninstall(deleteSettings: args.Contains("--delete-settings", StringComparer.OrdinalIgnoreCase));
             StopIfRunning();
             RemoveLegacyService();
-
-            if (uninstall)
-            {
-                Sc($"delete {Name}");
-                TrayTask.Remove();
-                try { Directory.Delete(InstallDir, recursive: true); } catch { }
-                DashboardWindow.Message($"Freedom Fan removed. Fans are back under BIOS / Kraken control.\n\nYour settings are kept in {ConfigStore.Dir}.");
-                return 0;
-            }
 
             // Copy this exe into Program Files so the service doesn't depend on Downloads etc.
             Directory.CreateDirectory(InstallDir);
@@ -65,6 +57,64 @@ public static class ServiceInstaller
         {
             DashboardWindow.Message("Install failed: " + ex.Message, error: true);
             return 1;
+        }
+    }
+
+    /// <summary>Removes the service, startup entry and program. Settings stay unless asked otherwise.</summary>
+    static int Uninstall(bool deleteSettings)
+    {
+        try
+        {
+            // Stopping the service hands the fans back to BIOS / Kraken control.
+            try { StopIfRunning(); } catch { }
+            if (ServiceExists()) Sc($"delete {Name}");   // deleted before any Kill below, so Windows can't restart it
+            RemoveLegacyService();
+            TrayTask.Remove();
+
+            // Let open windows close by themselves first: one running the fans itself hands them back on exit.
+            var until = DateTime.UtcNow.AddSeconds(20);
+            foreach (var p in Process.GetProcessesByName("FreedomFan"))
+            {
+                if (p.Id == Environment.ProcessId) continue;
+                try
+                {
+                    if (!p.WaitForExit((int)Math.Max(0, (until - DateTime.UtcNow).TotalMilliseconds))) { p.Kill(); p.WaitForExit(5000); }
+                }
+                catch { }
+            }
+
+            string settings = $"Your settings are kept in {ConfigStore.Dir}, so reinstalling picks up where you left off.";
+            if (deleteSettings)
+            {
+                try
+                {
+                    if (Directory.Exists(ConfigStore.Dir)) Directory.Delete(ConfigStore.Dir, recursive: true);
+                    settings = "Your settings were deleted too.";
+                }
+                catch (Exception ex) { settings = $"Some settings files in {ConfigStore.Dir} couldn't be deleted: {ex.Message}"; }
+            }
+            DashboardWindow.Message("Freedom Fan has been removed. Your fans are back under BIOS / Kraken control.\n\n" + settings +
+                                    "\n\nAny other copies of FreedomFan.exe you downloaded can simply be deleted.");
+            DeleteProgramFilesAfterExit();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            DashboardWindow.Message("Uninstall failed: " + ex.Message, error: true);
+            return 1;
+        }
+    }
+
+    /// <summary>A running program can't delete its own file, so a hidden command does it just after we exit.</summary>
+    static void DeleteProgramFilesAfterExit()
+    {
+        var cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FreedomFan");
+        foreach (var dir in new[] { InstallDir, cache })
+        {
+            if (!Path.IsPathFullyQualified(dir) || !Directory.Exists(dir)) continue;
+            var cmd = $"for /L %i in (1,1,20) do @(ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{dir}\" 2>nul & if not exist \"{dir}\" exit)";
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /c \"{cmd}\"")
+                { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory });
         }
     }
 

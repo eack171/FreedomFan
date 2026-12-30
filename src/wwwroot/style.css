@@ -411,3 +411,9 @@ dialog.setup-dlg { width: min(720px, 94vw); padding: 0; }
 .svc-down { display: flex; align-items: center; gap: 16px; margin: 10px 0; padding: 12px 14px; border-radius: 10px;
   border: 1px solid var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--panel)); }
 .svc-down > div { flex: 1; }
+
+/* uninstall */
+.danger { color: var(--bad) !important; border-color: color-mix(in srgb, var(--bad) 60%, transparent) !important; }
+.danger-solid { background: var(--bad) !important; color: #1b0505 !important; font-weight: 700; }
+.un-warn { font-size: 13px; color: var(--bad); }
+#unDlg label.check { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0; }

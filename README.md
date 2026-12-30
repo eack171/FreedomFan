@@ -244,7 +244,14 @@ when GPU fan control is on or a case fan follows a GPU temperature.
 - **Back up / Restore settings**: everything in one `.json` file, including which sensor each fan follows.
 - Settings are stored in `C:\ProgramData\FreedomFan\`.
 
-### Security
+### Uninstalling
+Settings → Updates & backup → **Uninstall Freedom Fan…**. It offers to save a settings backup first, and nothing
+is removed until that backup is saved. You can also keep your settings on the PC, so reinstalling picks up where you
+left off. A backup file holds your fan names, modes, curves, calibration, schedules and themes; learning, health history
+and the Kraken picture are only kept with *Keep my settings on this PC*. To come back later, restore the backup from
+the first page of the setup guide. Don't just delete the files: Windows would keep trying to start the service.
+
+## Security
 - The background service runs with full system rights, so it only accepts changes from Freedom Fan's own
   window. A secret key is kept in a file only Administrators and SYSTEM can read. Other programs can
   read temperatures but can't change fans, settings or install anything.
@@ -266,7 +273,8 @@ when GPU fan control is on or a case fan follows a GPU temperature.
 ```
 FreedomFan.exe               open the control panel (starts the fan engine if the service isn't running)
 FreedomFan.exe --install     install the background service (same as Settings → Start with Windows)
-FreedomFan.exe --uninstall   remove the service; fans go back to BIOS / Kraken control
+FreedomFan.exe --uninstall   remove Freedom Fan; fans go back to BIOS / Kraken control (settings are kept)
+                             add --delete-settings to delete those too
 FreedomFan.exe --tray        start in the tray only (used at Windows login)
 ```
 

@@ -714,6 +714,7 @@ public static class DashboardWindow
                 if (type == "settingsChanged") { _cfgAt = DateTime.MinValue; _ = RefreshAsync(); }
                 if (type == "startService") _ = StartServiceAsync(web);
                 if (type == "openLogs") OpenLogFolder();
+                if (type == "uninstall") _ = UninstallAsync(web, r.GetProperty("backup").GetBoolean(), r.GetProperty("keepSettings").GetBoolean());
             }
             catch (Exception ex)
             {
@@ -728,7 +729,7 @@ public static class DashboardWindow
         /// </summary>
         async Task PickAndSend(WebView2 web, string kind)
         {
-            if (kind == "backup") { await SaveBackup(web); return; }
+            if (kind == "backup") { await SaveBackupAsync(web); return; }
             (string title, string filter, string endpoint, string type) = kind switch
             {
                 "update" => ("Choose the new FreedomFan.exe", "Freedom Fan (*.exe)|*.exe", "/api/update/upload", "application/octet-stream"),
@@ -786,7 +787,32 @@ public static class DashboardWindow
             Reply(web, kind, name, error, cancelled: false);
         }
 
-        async Task SaveBackup(WebView2 web)
+        static bool IsInside(string file, string dir) =>
+            Path.GetFullPath(file).StartsWith(Path.GetFullPath(dir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Settings → Uninstall. If a backup was asked for, nothing is removed until it's safely saved.</summary>
+        async Task UninstallAsync(WebView2 web, bool backup, bool keepSettings)
+        {
+            if (backup && !await SaveBackupAsync(web, quietIfSaved: true))
+            {
+                Post(web, new { type = "uninstallCancelled", reason = "No backup was saved, so nothing was removed." });
+                return;
+            }
+            try
+            {
+                var exe = File.Exists(ServiceInstaller.InstalledExePath) ? ServiceInstaller.InstalledExePath : Environment.ProcessPath!;
+                Process.Start(new ProcessStartInfo(exe, "--uninstall" + (keepSettings ? "" : " --delete-settings")) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Post(web, new { type = "uninstallCancelled", reason = "Couldn't start the uninstaller: " + ex.Message });
+                return;
+            }
+            ExitAll();
+        }
+
+        /// <summary>True only if the backup was really written.</summary>
+        async Task<bool> SaveBackupAsync(WebView2 web, bool quietIfSaved = false)
         {
             using var dlg = new SaveFileDialog
             {
@@ -795,15 +821,19 @@ public static class DashboardWindow
                 FileName = $"FreedomFan-settings-{DateTime.Now:yyyy-MM-dd}.json",
                 InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
             };
-            if (dlg.ShowDialog(_form) != DialogResult.OK) return;
+            if (dlg.ShowDialog(_form) != DialogResult.OK) return false;
             string? error = null;
             try
             {
+                // Uninstalling can delete these folders, and the backup with them.
+                if (IsInside(dlg.FileName, ConfigStore.Dir) || IsInside(dlg.FileName, Path.GetDirectoryName(ServiceInstaller.InstalledExePath)!))
+                    throw new InvalidOperationException("choose a folder outside Freedom Fan's own, such as Documents.");
                 var bytes = await Http.GetByteArrayAsync(_url + "/api/config/export");
                 await File.WriteAllBytesAsync(dlg.FileName, bytes);
             }
             catch (Exception ex) { error = ex.Message; }
-            Reply(web, "backup", Path.GetFileName(dlg.FileName), error, cancelled: false);
+            if (error != null || !quietIfSaved) Reply(web, "backup", Path.GetFileName(dlg.FileName), error, cancelled: false);
+            return error == null;
         }
 
         static void Reply(WebView2 web, string kind, string? file, string? error, bool cancelled) =>

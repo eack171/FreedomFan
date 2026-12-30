@@ -1078,6 +1078,25 @@ suDlg.addEventListener("cancel", (e) => e.preventDefault());   // Esc doesn't si
 $("#openLogs").hidden = !window.chrome?.webview;   // only from Freedom Fan's own window
 $("#openLogs").onclick = () => window.chrome?.webview?.postMessage({ type: "openLogs" });
 
+// ---------- uninstall ----------
+$("#uninstallBox").hidden = !window.chrome?.webview;
+$("#suRestoreRow").hidden = !window.chrome?.webview;
+$("#suRestore").onclick = () => window.chrome.webview.postMessage({ type: "pickFile", kind: "restore" });
+function updateUninstall() {
+  const backup = $("#unBackup").checked, keep = $("#unKeep").checked;
+  const w = $("#unWarn");
+  w.hidden = keep;
+  w.textContent = backup ? "Your settings, learning, health history and Kraken picture will be deleted. Only the backup file remains."
+    : "Everything will be deleted with no backup. This can't be undone.";
+  $("#unGo").textContent = backup ? "Back up and uninstall" : "Uninstall";
+}
+$("#uninstall").onclick = () => { $("#unBackup").checked = $("#unKeep").checked = true; $("#unGo").disabled = false; updateUninstall(); $("#unDlg").showModal(); };
+$("#unBackup").onchange = $("#unKeep").onchange = updateUninstall;
+$("#unGo").onclick = () => {
+  $("#unGo").disabled = true;
+  window.chrome.webview.postMessage({ type: "uninstall", backup: $("#unBackup").checked, keepSettings: $("#unKeep").checked });
+};
+
 // ---------- service down: offer to start it ----------
 $("#svcStart").onclick = () => {
   $("#svcStart").disabled = true; startTried = true;
@@ -1341,6 +1360,10 @@ function chooseFile(kind, input) {
 }
 window.chrome?.webview?.addEventListener("message", (e) => {
   const m = e.data;
+  if (m?.type === "uninstallCancelled") {
+    $("#unGo").disabled = false; $("#unWarn").hidden = false; $("#unWarn").textContent = m.reason;
+    return;
+  }
   if (m?.type === "serviceStart") {
     $("#svcStart").disabled = false;
     $("#svcMsg").textContent = m.result === "ok" ? "Starting… this window reconnects by itself in a few seconds."
@@ -1357,7 +1380,10 @@ window.chrome?.webview?.addEventListener("message", (e) => {
     else $("#updateText").textContent = "Restarting with the new version…";
   } else if (m.kind === "restore" && m.type === "fileResult") {
     if (m.error) alert("Couldn't restore: " + m.error);
-    else { alert("Settings restored."); dlg.close("cancel"); }
+    else {
+      alert("Settings restored."); dlg.close("cancel");
+      if (suDlg.open) { send("POST", "/api/settings/patch", { setupDone: true }).catch(console.error); suDlg.close(); }
+    }
   } else if (m.kind === "backup" && m.type === "fileResult") {
     alert(m.error ? "Couldn't save the backup: " + m.error : `Settings saved to ${m.file}.`);
   } else if (m.kind === "egg" && m.type === "fileResult") {

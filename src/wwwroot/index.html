@@ -372,6 +372,11 @@
         <input type="file" id="exeFile" accept=".exe" hidden>
         <input type="file" id="cfgFile" accept=".json,application/json" hidden>
       </fieldset>
+      <fieldset id="uninstallBox">
+        <legend>Uninstall</legend>
+        <p class="note">Removes Freedom Fan from this PC and gives your fans back to BIOS / Kraken control. It offers to back up your settings first.</p>
+        <div class="btn-row"><button type="button" class="ghost small danger" id="uninstall">Uninstall Freedom Fan…</button></div>
+      </fieldset>
       <p class="note about">Freedom Fan by Eack171 ·
         <a href="https://github.com/eack171/FreedomFan" data-external>Freedom Fan on GitHub</a> ·
         <a href="https://github.com/eack171/FreedomFan/releases" data-external>All releases and changes</a></p>
@@ -379,6 +384,20 @@
 
         </div>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="unDlg" class="link-dlg">
+    <form method="dialog">
+      <h2>Uninstall Freedom Fan?</h2>
+      <p class="note">This removes the program, its background service and the tray icon. Your fans go back to BIOS / Kraken control.</p>
+      <label class="check"><input type="checkbox" id="unBackup"> <span><b>Save a backup of my settings first</b><br>
+        <span class="note">Fan names, modes, curves, calibration, schedules and themes, in case you come back. You choose where it goes.</span></span></label>
+      <label class="check"><input type="checkbox" id="unKeep"> <span><b>Keep my settings on this PC</b><br>
+        <span class="note">Reinstalling picks up where you left off, including what Auto has learned, fan health history and your Kraken picture. Those three aren't in the backup file.</span></span></label>
+      <p id="unWarn" class="un-warn" hidden></p>
+      <div class="actions"><div class="spacer"></div><button value="cancel" class="ghost" autofocus>Cancel</button>
+        <button type="button" id="unGo" class="danger-solid">Uninstall</button></div>
     </form>
   </dialog>
 
@@ -395,6 +414,7 @@
         <h3>Found on this PC</h3>
         <div id="suDevices" class="devices"></div>
         <label class="check"><input type="checkbox" id="suNoKraken"> This PC doesn't have an NZXT Kraken</label>
+        <p id="suRestoreRow"><button type="button" class="ghost small" id="suRestore">Used Freedom Fan before? Restore a settings backup…</button></p>
       </section>
       <section class="setup-page" data-s="1" hidden>
         <p>Give each fan a name you'll recognise. Press <b>Identify</b> to spin one up, down and up again so you can see which it is.
