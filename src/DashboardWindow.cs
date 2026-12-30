@@ -81,6 +81,10 @@ public static class DashboardWindow
         {
             _url = url;
             _ownsEngine = ownsEngine;
+            // problems in the tray icon / window go to errors.log too, so Copy diagnostics can show them
+            ErrorLog.StartWindow();
+            Application.ThreadException += (_, e) => ErrorLog.Crash("the tray icon / window", e.Exception);
+            AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception ex) ErrorLog.Crash("the tray icon / window", ex); };
             _marshal.CreateControl();
             try { _appIcon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
 
@@ -277,6 +281,8 @@ public static class DashboardWindow
                         bool avail = Has(ur, "available", out var av) && av.ValueKind == JsonValueKind.True;
                         bool busy = Has(ur, "busy", out var bz) && bz.ValueKind == JsonValueKind.True;
                         _updateTag = avail && !busy ? Str(ur, "latest") : null;
+                        _serviceDown = false;
+                        RestartIfServiceIsNewer(Str(ur, "current"));
                         // Pop a notification once per new version, unless the window is already showing it.
                         if (_updateTag != null && _updateTag != _notifiedTag && _form == null)
                         {
@@ -299,9 +305,35 @@ public static class DashboardWindow
             catch
             {
                 _sensors = new();
+                _serviceDown = true;
+                _updAt = DateTime.MinValue;   // when it's back (e.g. after an update), check its version straight away
             }
             finally { _refreshing = false; }
             UpdateTray();
+        }
+
+        bool _serviceDown, _restartingSelf;
+        static readonly int OwnBuild = typeof(Shell).Assembly.GetName().Version?.Build ?? 0;
+
+        /// <summary>
+        /// After an update the service restarts on the new version, but this tray icon (and the window) would keep
+        /// running the old one. Start the new version and step aside, so they match.
+        /// </summary>
+        void RestartIfServiceIsNewer(string? serviceCurrent)
+        {
+            if (_ownsEngine || _restartingSelf || OwnBuild == 0) return;
+            if (serviceCurrent is not string c || !c.StartsWith("build-") || !int.TryParse(c[6..], out var svc) || svc <= OwnBuild) return;
+            var exe = ServiceInstaller.InstalledExePath;
+            if (!File.Exists(exe)) return;
+            _restartingSelf = true;
+            ErrorLog.Add($"Tray: service is on build-{svc}, this window is build-{OwnBuild}; restarting it on the new version.");
+            try
+            {
+                bool windowOpen = _form != null && _form.Visible;
+                Process.Start(new ProcessStartInfo(exe, $"{(windowOpen ? "" : "--tray ")}--updated-from {Environment.ProcessId}") { UseShellExecute = true });
+                ExitAll();
+            }
+            catch (Exception ex) { _restartingSelf = false; ErrorLog.Add("Tray restart after update", ex); }
         }
 
         // /api/config uses the default (PascalCase) names; accept either spelling.

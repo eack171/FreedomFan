@@ -42,6 +42,14 @@ public static class ErrorLog
         catch { }
     }
 
+    /// <summary>The tray icon / window process: save its problems to the same log (tagged "[window]").</summary>
+    public static void StartWindow()
+    {
+        _persist = true;
+        _tag = "[window] ";
+    }
+    static string _tag = "";
+
     /// <summary>Called by the control loop; keeps the "still running" marker fresh (about once a minute).</summary>
     public static void Heartbeat()
     {
@@ -68,7 +76,7 @@ public static class ErrorLog
 
     public static void Add(string message)
     {
-        var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}";
+        var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {_tag}{message}";
         lock (Items)
         {
             Items.Enqueue(line);
@@ -88,6 +96,11 @@ public static class ErrorLog
     {
         var up = DateTime.Now - StartedAt;
         var head = $"Service running since {StartedAt:yyyy-MM-dd HH:mm} ({(int)up.TotalHours}h {up.Minutes}m)";
-        lock (Items) return head + "\n" + (Items.Count == 0 ? "Recent errors: none" : "Recent errors and events:\n  " + string.Join("\n  ", Items));
+        // read the file when there is one: it also has what the tray icon / window logged
+        List<string> lines;
+        try { lines = _persist && File.Exists(LogPath) ? File.ReadLines(LogPath).TakeLast(25).ToList() : null!; }
+        catch { lines = null!; }
+        lock (Items) lines ??= Items.ToList();
+        return head + "\n" + (lines.Count == 0 ? "Recent errors: none" : "Recent errors and events:\n  " + string.Join("\n  ", lines));
     }
 }
