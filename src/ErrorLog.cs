@@ -67,10 +67,22 @@ public static class ErrorLog
 
     public static void Add(string where, Exception ex) => Add($"{where}: {ex.GetType().Name}: {ex.Message}");
 
+    static readonly Dictionary<string, (DateTime Logged, int Skipped)> Repeats = new();
+
     /// <summary>A crash: includes where in the code it happened.</summary>
     public static void Crash(string where, Exception ex)
     {
         var at = string.Join(" ← ", (ex.StackTrace ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("at ")).Take(4));
+        var key = where + ex.GetType().Name + ex.Message;
+        lock (Repeats)
+        {
+            // The same failure every second would push everything else out of the log.
+            Repeats.TryGetValue(key, out var r);
+            if (DateTime.UtcNow - r.Logged < TimeSpan.FromMinutes(10)) { Repeats[key] = (r.Logged, r.Skipped + 1); return; }
+            if (Repeats.Count > 200) Repeats.Clear();
+            Repeats[key] = (DateTime.UtcNow, 0);
+            if (r.Skipped > 0) at += $"; and {r.Skipped} more times since it was last logged";
+        }
         Add($"CRASH in {where}: {ex.GetType().Name}: {ex.Message} [{at}]");
     }
 

@@ -57,6 +57,16 @@ public sealed class Learner
             if (File.Exists(FilePath)) _s = JsonSerializer.Deserialize<Store>(File.ReadAllText(FilePath)) ?? new();
         }
         catch { _s = new(); }
+        _s.Channels ??= new(); _s.Averages ??= new(); _s.AverageCounts ??= new();
+        // Drop anything an older build's maths ruined (see Bound): those fans simply learn again.
+        foreach (var k in _s.Channels.Where(kv => !Sane(kv.Value)).Select(kv => kv.Key).ToList())
+        {
+            _s.Channels.Remove(k);
+            ErrorLog.Add($"Learning: discarded damaged data for {k}; it will be learned again.");
+        }
+        foreach (var k in _s.Averages.Where(kv => kv.Value is not { Length: Levels } || kv.Value.Any(v => !double.IsFinite(v))).Select(kv => kv.Key).ToList())
+        { _s.Averages.Remove(k); _s.AverageCounts.Remove(k); }
+        foreach (var m in _s.Channels.Values) Bound(m.P);
         // Older files keyed models by fan only; now it's "fan|sensor" so a fan can learn several sensors.
         foreach (var k in _s.Channels.Keys.Where(k => !k.Contains('|')).ToList())
         {
@@ -113,6 +123,7 @@ public sealed class Learner
         for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) Px[i] += m.P[i * n + j] * x[j];
         double denom = lambda;
         for (int i = 0; i < n; i++) denom += x[i] * Px[i];
+        if (!(double.IsFinite(denom) && denom >= lambda)) { m.P = FreshP(); return; }   // rounding broke P: start it over
         var k = Px.Select(v => v / denom).ToArray();
         double err = temp;
         for (int i = 0; i < n; i++) err -= x[i] * m.Theta[i];
@@ -121,8 +132,17 @@ public sealed class Learner
         for (int i = 0; i < n; i++)
             for (int j = 0; j < n; j++)
                 newP[i * n + j] = (m.P[i * n + j] - k[i] * Px[j]) / lambda;
+        Bound(newP);
         m.P = newP;
         m.Theta[Levels] = Math.Clamp(m.Theta[Levels], 0, 1);   // a fan can't heat things up; cap at 1 °C per %
+
+        if (!Sane(m))
+        {
+            _s.Channels.Remove(channelId);
+            _track.Remove(channelId);
+            ErrorLog.Add($"Learning: results for {channelId} stopped making sense, so it was started over.");
+            return;
+        }
 
         m.Counts[level]++;
         m.Samples++;
@@ -130,15 +150,45 @@ public sealed class Learner
         m.MaxDuty = Math.Max(m.MaxDuty, duty);
     }
 
+    // P says how unsure the model still is about each number. Forgetting old samples makes it grow all the time,
+    // and for anything not currently being exercised (a PC idling for days at one fan speed) nothing shrinks it
+    // again. Unlimited, it reached absurd sizes after about two days and rounding errors turned the whole model
+    // into NaN. So it may never be less sure than it was at the very start.
+    static double MaxP(int i) => i < Levels ? 400 : 0.01;
+
+    static double[] FreshP()
+    {
+        int n = Levels + 1;
+        var p = new double[n * n];
+        for (int i = 0; i < n; i++) p[i * n + i] = MaxP(i);
+        return p;
+    }
+
+    static void Bound(double[] p)
+    {
+        int n = Levels + 1;
+        var scale = new double[n];
+        for (int i = 0; i < n; i++) scale[i] = p[i * n + i] > MaxP(i) ? Math.Sqrt(MaxP(i) / p[i * n + i]) : 1;
+        for (int i = 0; i < n; i++)
+            for (int j = i; j < n; j++)
+                p[i * n + j] = p[j * n + i] = (p[i * n + j] + p[j * n + i]) / 2 * scale[i] * scale[j];
+        for (int i = 0; i < n; i++) p[i * n + i] += MaxP(i) * 1e-9;
+    }
+
+    static bool Sane(ChannelModel? m) =>
+        m is { Theta.Length: Levels + 1, P.Length: (Levels + 1) * (Levels + 1), Counts.Length: Levels }
+        && m.Theta.All(double.IsFinite) && m.P.All(double.IsFinite)
+        && m.Theta.Take(Levels).All(b => b is > -100 and < 300)
+        && m.Theta[Levels] is >= 0 and <= 1;
+
     ChannelModel Model(string channelId, string sensorId, float temp)
     {
         if (_s.Channels.TryGetValue(channelId, out var m) && m.SensorId == sensorId) return m;
         // new fan, or it now follows a different sensor: start fresh
         m = new ChannelModel { SensorId = sensorId };
-        int n = Levels + 1;
-        for (int i = 0; i < Levels; i++) { m.Theta[i] = temp; m.P[i * n + i] = 400; }
+        for (int i = 0; i < Levels; i++) m.Theta[i] = temp;
         m.Theta[Levels] = 0.05;
-        m.P[Levels * n + Levels] = 0.01;
+        m.P = FreshP();
         _s.Channels[channelId] = m;
         _track.Remove(channelId);
         return m;
@@ -170,7 +220,8 @@ public sealed class Learner
         if (!_s.Channels.TryGetValue(channelId, out var m)) return null;
         double effect = m.Theta[Levels];
         if (effect < 0.01) return minDuty;   // this fan barely changes that temperature: keep it quiet
-        return (float)((m.Theta[level] - target) / effect);
+        var duty = (float)((m.Theta[level] - target) / effect);
+        return float.IsFinite(duty) ? duty : null;   // null: Auto uses the setpoint curve
     }
 
     public double? Average(string sensorId, int level) =>

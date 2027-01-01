@@ -113,11 +113,11 @@ const patch = (p) => send("PUT", "/api/channel", p).catch(err => console.error(e
 // ---------- live state ----------
 // Brief drops (waking from sleep, an update restarting the service) clear by themselves, so nothing shows
 // for the first few seconds. After that: "Reconnecting…", and if it stays down, an offer to start it.
-let downSince = 0, retryTimer = null, startTried = false;
+let downSince = Date.now(), retryTimer = null, startTried = false;
 function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => { downSince = 0; startTried = false; showConnection(); };
-  ws.onmessage = (e) => render(JSON.parse(e.data));
+  // Only real data counts as connected: a service that accepts the connection but sends nothing is still a problem.
+  ws.onmessage = (e) => { if (downSince) { downSince = 0; startTried = false; showConnection(); } render(JSON.parse(e.data)); };
   ws.onclose = () => {
     if (!downSince) downSince = Date.now();
     showConnection();
@@ -130,7 +130,7 @@ function showConnection() {
   const secs = (Date.now() - downSince) / 1000;
   if (secs < 5) { setStatus(""); box.hidden = true; }
   else if (secs < 20) { setStatus("Reconnecting to the Freedom Fan service…", "bad"); box.hidden = true; }
-  else { setStatus("Service not running", "bad"); box.hidden = false; }
+  else { setStatus("Service not responding", "bad"); box.hidden = false; }
 }
 setInterval(() => { if (downSince) showConnection(); }, 1000);
 // The badge only shows when there's something to say (no "Live" when all is normal).

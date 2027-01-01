@@ -155,6 +155,8 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<FanManager>());
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
     o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    o.SerializerOptions.Converters.Add(new SafeFloat());
+    o.SerializerOptions.Converters.Add(new SafeDouble());
     o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
 });
 

@@ -94,7 +94,7 @@ public sealed class FanManager : BackgroundService
     /// <summary>Follows a value with an exponential average; temperatures fall back a bit slower than they rise.</summary>
     static float Ease(float? prev, float raw, float dt, float tauUp, float tauDown)
     {
-        if (prev is not float p) return raw;
+        if (prev is not float p || !float.IsFinite(p)) return raw;
         float tau = raw > p ? tauUp : tauDown;
         return p + (raw - p) * (1 - MathF.Exp(-dt / Math.Max(0.1f, tau)));
     }
@@ -1053,6 +1053,7 @@ public sealed class FanManager : BackgroundService
                     }
                 }
 
+                if (!float.IsFinite(target) || target < 0) { target = 100; overrideReason = "Calculation problem"; rt.AutoTarget = -1; }
                 float current = rt.Output >= 0 ? rt.Output : (ch.DutyPercent ?? target);
                 float output = (overrideReason != null || cc.Mode == FanMode.Manual)
                     ? target
@@ -1246,6 +1247,7 @@ public sealed class FanManager : BackgroundService
             float integral = Math.Clamp(rt.Integrals.GetValueOrDefault(sid) + 0.05f * error * dt, -25, 25);
             float gain = 3f * (1 - 0.5f * Calm);   // calmer = gentler reaction to being off target
             float want = Math.Clamp(model + gain * error + integral, min, 100);
+            if (!float.IsFinite(want)) { rt.Integrals.Remove(sid); return curve; }   // never steer by a broken number
             if (temp <= sp.IdleC - 1) { want = min; integral = Math.Min(integral, 0); }
             if (temp >= sp.MaxC - 3) want = Math.Max(want, curve);   // near Max the setpoint curve always wins
             rt.Integrals[sid] = integral;

@@ -21,9 +21,9 @@ public sealed class MotherboardBackend : IHardwareBackend
 
     ISensor? _cpuLoad, _cpuPower;
     /// <summary>Total CPU load (%), used by Auto to know how hard the PC is working.</summary>
-    public float? CpuLoad => _cpuLoad?.Value;
+    public float? CpuLoad => _cpuLoad?.Value is float v && float.IsFinite(v) ? v : null;
     /// <summary>CPU package power (W), when the CPU reports it.</summary>
-    public float? CpuPower => _cpuPower?.Value;
+    public float? CpuPower => _cpuPower?.Value is float v && float.IsFinite(v) ? v : null;
 
     /// <summary>The graphics card's name, if there is one.</summary>
     public string? GpuName { get; private set; }
@@ -121,8 +121,8 @@ public sealed class MotherboardBackend : IHardwareBackend
         public bool IsPump => false;
         public bool IsGpu => isGpu;
         public bool Controllable => true;
-        public int? Rpm => rpm?.Value is float v ? (int)v : null;
-        public float? DutyPercent => control.Value;
+        public int? Rpm => rpm?.Value is float v && float.IsFinite(v) ? (int)v : null;
+        public float? DutyPercent => control.Value is float v && float.IsFinite(v) ? v : null;
 
         public void SetDuty(float percent)
         {
